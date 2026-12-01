@@ -112,7 +112,7 @@ void display_draw_message_bar (append_buffer_t *ab) {
     
     buffer_append (ab, "\x1b[K", 3);
     
-    len = snprintf (status, sizeof (status), "^O = Save     ^X = Exit");
+    len = snprintf (status, sizeof (status), "\x1b[7m^O\x1b[m Save     \x1b[7m^X\x1b[m Exit");
     buffer_append (ab, status, len);
     
     while ((size_t) len < g_editor.screen_cols) {

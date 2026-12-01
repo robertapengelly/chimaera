@@ -1,0 +1,5 @@
+[Desktop Entry]
+Type=Application
+Name=Atto
+Exec=/usr/bin/atto
+Terminal=true

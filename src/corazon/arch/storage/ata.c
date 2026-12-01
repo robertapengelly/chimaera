@@ -159,7 +159,7 @@ static void ata_delay (uint32_t milliseconds) {
     if (thread) {
     
         state = thread->state;
-        thread->state = TS_UNINTERRUPTIBLE;
+        thread_set_state (thread, TS_UNINTERRUPTIBLE);
     
     }
     
@@ -169,7 +169,7 @@ static void ata_delay (uint32_t milliseconds) {
     __asm__ __volatile__ ("cli");
     
     if (thread) {
-        thread->state = state;
+        thread_set_state (thread, state);
     }
     
     restore_interrupts (flags);
@@ -275,7 +275,7 @@ static int wait_irq (struct ata_port_info *port, uint32_t previous, uint8_t err_
     if (thread) {
     
         state = thread->state;
-        thread->state = TS_UNINTERRUPTIBLE;
+        thread_set_state (thread, TS_UNINTERRUPTIBLE);
     
     }
     
@@ -289,8 +289,10 @@ static int wait_irq (struct ata_port_info *port, uint32_t previous, uint8_t err_
                 *status = 0xFF;
             }
             
+            __asm__ __volatile__ ("cli");
+            
             if (thread) {
-                thread->state = state;
+                thread_set_state (thread, state);
             }
             
             restore_interrupts (flags);
@@ -320,7 +322,7 @@ static int wait_irq (struct ata_port_info *port, uint32_t previous, uint8_t err_
     }
     
     if (thread) {
-        thread->state = state;
+        thread_set_state (thread, state);
     }
     
     restore_interrupts (flags);
@@ -468,8 +470,6 @@ static int ata_perform_read (struct ata_port_info *port, int lba48, size_t count
     
     for (i = 0; i < count; i++) {
     
-        __asm__ __volatile__ ("sti");
-        
         if (!wait_irq (port, previous, 0x01 | 0x20, &status)) {
         
             if (status == 0xFF) {

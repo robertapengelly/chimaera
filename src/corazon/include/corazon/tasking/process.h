@@ -148,6 +148,12 @@ struct thread {
     enum thread_state state;
     uint64_t wake;
     
+    struct thread *scheduler_next;
+    struct thread *scheduler_previous;
+    
+    int scheduler_queue;
+    int scheduler_registered;
+    
     struct process *owner;
     void *state_private_data;
     
@@ -192,7 +198,9 @@ struct thread {
     struct thread *ipc_sender_head;
     struct thread *ipc_sender_next;
     
+    struct ipc_request_route *ipc_routes;
     ipc_message_t ipc_outgoing_message;
+    
     uintptr_t ipc_receive_address;
     
     uint32_t ipc_send_to;
@@ -232,6 +240,9 @@ int process_get_fd (uint32_t pid, uint32_t index, uint32_t *fd);
 struct thread *thread_create_kthread (void (*func) (void));
 struct thread *thread_get_current (void);
 
+void thread_set_state (struct thread *thread, enum thread_state state);
+void thread_set_pending_signal (struct thread *thread, uint32_t signal);
+
 int thread_destroy_kthread (struct thread *thread);
 void tasking_initialize (void);
 
@@ -246,7 +257,9 @@ int process_create_user_task_at (const void *code, size_t size, uintptr_t virtua
 int process_create_user_process_from_file (const char *path);
 
 int process_waitpid (int pid, uintptr_t status, int options, struct regs *regs);
+
 void process_exit (int status, struct regs *regs);
+int process_kill (int pid, int signal);
 
 void process_interrupt_console (console_t *console);
 
@@ -257,7 +270,13 @@ void thread_sleep_from_syscall (uint64_t delay, struct regs *regs);
 void thread_sleep (uint64_t delay);
 
 int ipc_send (uint32_t destination, const ipc_message_t *message, struct regs *regs);
+
 int ipc_receive (uint32_t source, ipc_message_t *message, struct regs *regs);
 int ipc_sendrec (uint32_t destination, ipc_message_t *message, struct regs *regs);
+
+int ipc_send_type (const ipc_message_t *message, struct regs *regs);
+
+int ipc_receive_type (uint32_t type, ipc_message_t *message, struct regs *regs);
+int ipc_sendrec_type (ipc_message_t *message, struct regs *regs);
 
 #endif      /* _PROCESS_H */

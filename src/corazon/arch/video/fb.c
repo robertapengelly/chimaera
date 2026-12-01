@@ -1,12 +1,10 @@
 /******************************************************************************
- * @file            framebuffer.c
+ * @file            fb.c
  *****************************************************************************/
 #include    <corazon/utils/misc.h>
 
 #include    <corazon/console.h>
-#include    <corazon/video/ttf.h>
-
-#include    <corazon/video/framebuffer.h>
+#include    <corazon/video/fb.h>
 
 #include    <stddef.h>
 #include    <stdint.h>
@@ -14,8 +12,8 @@
 extern const uint8_t font8x14[256][14];
 extern const uint8_t font8x16[256][16];
 
-#define     FONT_HEIGHT                 (ttf_font_loaded ? ttf_font_height : 16)
-#define     FONT_WIDTH                  (ttf_font_loaded ? ttf_font_width : 8)
+#define     FONT_HEIGHT                 16
+#define     FONT_WIDTH                  8
 
 static framebuffer_info_t framebuffer = { 0 };
 
@@ -90,20 +88,13 @@ static void framebuffer_putpixel (console_t *console, uint32_t x, uint32_t y, ui
 static void framebuffer_draw_char (console_t *console, uint32_t x, uint32_t y, unsigned char ch) {
 
     uint32_t column, row;
-    
-    const uint8_t *glyph = 0;
     uint8_t bits;
-    
-    if (ttf_font_loaded) {
-        glyph = ttf_font_bitmap + (size_t) ch * ttf_font_pitch * FONT_HEIGHT;
-    }
     
     for (row = 0; row < FONT_HEIGHT; row++) {
     
         for (column = 0; column < FONT_WIDTH; column++) {
         
-            bits = glyph ? glyph[(size_t) row * ttf_font_pitch + (column >> 3)] :
-                (FONT_HEIGHT == 16 ? font8x16[ch][row] : font8x14[ch][row]);
+            bits = (FONT_HEIGHT == 16 ? font8x16[ch][row] : font8x14[ch][row]);
             
             if (bits & (0x80 >> (column & 7))) {
                 framebuffer_putpixel (console, x + column, y + row, console->foreground);
@@ -330,9 +321,12 @@ static void framebuffer_cursor (console_t *console, int show) {
         for (x = 0; x < FONT_WIDTH; x++) {
         
             if (show) {
-                pixel[x] = console->foreground;
+            
+                console->cursor_saved[row * FONT_WIDTH + x] = saved_pixel[x];
+                pixel[x] = saved_pixel[x] ^ (framebuffer.red_mask | framebuffer.green_mask | framebuffer.blue_mask);
+            
             } else {
-                pixel[x] = saved_pixel[x];
+                pixel[x] = console->cursor_saved[row * FONT_WIDTH + x];
             }
         
         }
@@ -409,6 +403,7 @@ int framebuffer_initialize (console_t *console, int need_buffer, framebuffer_inf
     
     console->clear = framebuffer_clear;
     console->putchar = framebuffer_putchar;
+    console->putpixel = framebuffer_putpixel;
     
     console->get_width = framebuffer_get_width;
     console->get_height = framebuffer_get_height;

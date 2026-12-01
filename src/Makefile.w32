@@ -1,7 +1,7 @@
 #******************************************************************************
 # @file             Makefile.w32
 #******************************************************************************
-TARGETS             :=  utils boot dlls libc corazon modules init apps
+TARGETS             :=  utils boot dlls libc corazon modules init libttf libpng libzaslon apps
 
 OBJDIR              ?=  $(CURDIR)
 SRCDIR              ?=  $(CURDIR)
@@ -74,15 +74,17 @@ endif
 	$(OBJDIR)/utils/dosfstools/mcopy -i $@ apps/tar/tar ::/bin/tar
 	$(OBJDIR)/utils/dosfstools/mcopy -i $@ apps/cp/cp ::/bin/cp
 
-	$(OBJDIR)/utils/dosfstools/mmd -i $@ /usr /usr/bin /usr/share /usr/share/fonts /usr/share/fonts/truetype
+	$(OBJDIR)/utils/dosfstools/mmd -i $@ /usr /usr/bin /usr/share /usr/share/applications /usr/share/fonts /usr/share/fonts/truetype
 
 	$(OBJDIR)/utils/dosfstools/mcopy -i $@ apps/atto/atto ::/usr/bin/atto
 	$(OBJDIR)/utils/dosfstools/mcopy -i $@ apps/which/which ::/usr/bin/which
 	$(OBJDIR)/utils/dosfstools/mcopy -i $@ apps/unzip/unzip ::/usr/bin/unzip
 	$(OBJDIR)/utils/dosfstools/mcopy -i $@ apps/wc/wc ::/usr/bin/wc
 
-	$(OBJDIR)/utils/dosfstools/mcopy -i $@ $(SRCDIR)/fonts/SpaceMono-Bold.ttf ::/usr/share/fonts/truetype/SpaceMono-Bold.ttf
-	$(OBJDIR)/utils/dosfstools/mcopy -i $@ $(SRCDIR)/fonts/SpaceMono-Regular.ttf ::/usr/share/fonts/truetype/SpaceMono-Regular.ttf
+	$(OBJDIR)/utils/dosfstools/mcopy -i $@ $(SRCDIR)/base/usr/share/applications/ikaye.desktop ::/usr/share/applications/ikaye.desktop
+	$(OBJDIR)/utils/dosfstools/mcopy -i $@ $(SRCDIR)/base/usr/share/applications/terminal.desktop ::/usr/share/applications/terminal.desktop
+
+	$(OBJDIR)/utils/dosfstools/mcopy -i $@ $(SRCDIR)/base/usr/share/fonts/truetype/CourierPrime.ttf ::/usr/share/fonts/truetype/CourierPrime.ttf
 
 ifeq ($(ARCH),AMD64)
 	$(OBJDIR)/utils/dosfstools/mmd -i $@ /nt /nt/System32 /nt/SysWOW64
@@ -96,6 +98,7 @@ ifeq ($(ARCH),AMD64)
 	$(OBJDIR)/utils/dosfstools/mcopy -i $@ dlls/ntdll/i386/ntdll.dll ::/nt/SysWOW64/ntdll.dll
 else
 	$(OBJDIR)/utils/dosfstools/mmd -i $@ /nt /nt/System32
+
 	$(OBJDIR)/utils/dosfstools/mcopy -i $@ dlls/kernel32/i386/kernel32.dll ::/nt/System32/kernel32.dll
 	$(OBJDIR)/utils/dosfstools/mcopy -i $@ dlls/msvcrt/i386/msvcrt.dll ::/nt/System32/msvcrt.dll
 	$(OBJDIR)/utils/dosfstools/mcopy -i $@ dlls/ntdll/i386/ntdll.dll ::/nt/System32/ntdll.dll
@@ -153,15 +156,17 @@ endif
 	$(OBJDIR)/utils/dosfstools/mcopy -i $@ --offset 17 apps/tar/tar ::/bin/tar
 	$(OBJDIR)/utils/dosfstools/mcopy -i $@ --offset 17 apps/cp/cp ::/bin/cp
 
-	$(OBJDIR)/utils/dosfstools/mmd -i $@ --offset 17 /usr /usr/bin /usr/share /usr/share/fonts /usr/share/fonts/truetype
+	$(OBJDIR)/utils/dosfstools/mmd -i $@ --offset 17 /usr /usr/bin /usr/share /usr/share/applications /usr/share/fonts /usr/share/fonts/truetype
 
 	$(OBJDIR)/utils/dosfstools/mcopy -i $@ --offset 17 apps/atto/atto ::/usr/bin/atto
 	$(OBJDIR)/utils/dosfstools/mcopy -i $@ --offset 17 apps/which/which ::/usr/bin/which
 	$(OBJDIR)/utils/dosfstools/mcopy -i $@ --offset 17 apps/unzip/unzip ::/usr/bin/unzip
 	$(OBJDIR)/utils/dosfstools/mcopy -i $@ --offset 17 apps/wc/wc ::/usr/bin/wc
 
-	$(OBJDIR)/utils/dosfstools/mcopy -i $@ --offset 17 $(SRCDIR)/fonts/SpaceMono-Bold.ttf ::/usr/share/fonts/truetype/SpaceMono-Bold.ttf
-	$(OBJDIR)/utils/dosfstools/mcopy -i $@ --offset 17 $(SRCDIR)/fonts/SpaceMono-Regular.ttf ::/usr/share/fonts/truetype/SpaceMono-Regular.ttf
+	utils/dosfstools/mcopy -i $@ --offset 17 $(SRCDIR)/base/usr/share/applications/ikaye.desktop ::/usr/share/applications/ikaye.desktop
+	utils/dosfstools/mcopy -i $@ --offset 17 $(SRCDIR)/base/usr/share/applications/terminal.desktop ::/usr/share/applications/terminal.desktop
+
+	utils/dosfstools/mcopy -i $@ --offset 17 $(SRCDIR)/base/usr/share/fonts/truetype/CourierPrime.ttf ::/usr/share/fonts/truetype/CourierPrime.ttf
 
 ifeq ($(ARCH),AMD64)
 	$(OBJDIR)/utils/dosfstools/mmd -i $@ --offset 17 /nt /nt/System32 /nt/SysWOW64
@@ -175,6 +180,7 @@ ifeq ($(ARCH),AMD64)
 	$(OBJDIR)/utils/dosfstools/mcopy -i $@ --offset 17 dlls/ntdll/i386/ntdll.dll ::/nt/SysWOW64/ntdll.dll
 else
 	$(OBJDIR)/utils/dosfstools/mmd -i $@ --offset 17 /nt /nt/System32
+
 	$(OBJDIR)/utils/dosfstools/mcopy -i $@ --offset 17 dlls/kernel32/i386/kernel32.dll ::/nt/System32/kernel32.dll
 	$(OBJDIR)/utils/dosfstools/mcopy -i $@ --offset 17 dlls/msvcrt/i386/msvcrt.dll ::/nt/System32/msvcrt.dll
 	$(OBJDIR)/utils/dosfstools/mcopy -i $@ --offset 17 dlls/ntdll/i386/ntdll.dll ::/nt/System32/ntdll.dll

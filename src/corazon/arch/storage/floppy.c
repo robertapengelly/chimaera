@@ -83,7 +83,7 @@ static int floppy_wait_irq (uint32_t previous, uint32_t timeout) {
     if (thread) {
     
         state = thread->state;
-        thread->state = TS_UNINTERRUPTIBLE;
+        thread_set_state (thread, TS_UNINTERRUPTIBLE);
     
     }
     
@@ -93,12 +93,13 @@ static int floppy_wait_irq (uint32_t previous, uint32_t timeout) {
     
         if (get_uptime_milliseconds () >= deadline) {
         
-            restore_interrupts (flags);
+            __asm__ __volatile__ ("cli");
             
             if (thread) {
-                thread->state = state;
+                thread_set_state (thread, state);
             }
             
+            restore_interrupts (flags);
             return 0;
         
         }
@@ -111,12 +112,13 @@ static int floppy_wait_irq (uint32_t previous, uint32_t timeout) {
     
     }
     
-    restore_interrupts (flags);
+    __asm__ __volatile__ ("cli");
     
     if (thread) {
-        thread->state = state;
+        thread_set_state (thread, state);
     }
     
+    restore_interrupts (flags);
     return 1;
 
 }
@@ -258,7 +260,7 @@ static void floppy_motor_on (struct disk *disk) {
     if (thread) {
     
         state = thread->state;
-        thread->state = TS_UNINTERRUPTIBLE;
+        thread_set_state (thread, TS_UNINTERRUPTIBLE);
     
     }
     
@@ -268,7 +270,7 @@ static void floppy_motor_on (struct disk *disk) {
     __asm__ __volatile__ ("cli");
     
     if (thread) {
-        thread->state = state;
+        thread_set_state (thread, state);
     }
     
     disk->ready = 1;

@@ -92,14 +92,17 @@ void idt_install (void) {
 
 static void panic (const char *desc, struct regs *r, uintptr_t faulting_address) {
 
+    struct thread *thread = thread_get_current ();
+    struct process *process = thread ? thread->owner : 0;
+    
     console_setbackgound (0, 0, 0);
     console_setforegound (170, 170, 170);
     
     console_clear ();
     
     /* Print the description, current process, cause */
-    kprintf ("%s pid=%d (%s) at %#zx\n\n", desc, 0, "kernel", faulting_address);
-    dprintf ("%s pid=%d (%s) at %#zx\n\n", desc, 0, "kernel", faulting_address);
+    kprintf ("%s pid=%d (%s) at %#zx\n\n", desc, process ? process->pid : 0, process ? process->name : "kernel", faulting_address);
+    dprintf ("%s pid=%d (%s) at %#zx\n\n", desc, process ? process->pid : 0, process ? process->name : "kernel", faulting_address);
     
     /* Dump register state */
     kprintf (

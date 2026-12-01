@@ -1,5 +1,5 @@
 /******************************************************************************
- * @file            main.c
+ * @file            sh.c
  *****************************************************************************/
 #include    <sys/stat.h>
 #include    <sys/wait.h>
@@ -17,10 +17,13 @@
 #include    <unistd.h>
 
 #include    "hashtab.h"
+#include    "lib.h"
 #include    "ll.h"
+#include    "sh.h"
 #include    "vector.h"
 
 static struct termios terminal_original_input = { 0 };
+
 static int terminal_input_mode_changed = 0;
 static int pipeline_child = 0;
 
@@ -31,6 +34,9 @@ static size_t command_capacity = 0, command_index = 0;
 
 static struct hashtab hashtab_builtins = { 0 };
 static int replace_char = 0;
+
+struct sh_state *state = 0;
+const char *program_name = 0;
 
 static char *skip_whitespace (char *p) {
 
@@ -779,7 +785,7 @@ static void add_character (int ch) {
         len = strlen (command);
     }
     
-    if ((replace_char && len >= command_capacity) || (command_index + 1 >= command_capacity)) {
+    if ((!replace_char && len + 1 >= command_capacity) || (command_index + 1 >= command_capacity)) {
     
         command_capacity += CAPACITY_INCREMENT;
         
@@ -790,7 +796,7 @@ static void add_character (int ch) {
         
         }
         
-        memset (command + command_index, 0, command_capacity - command_index);
+        memset (command + len, 0, command_capacity - len);
     
     }
     
@@ -799,7 +805,7 @@ static void add_character (int ch) {
         char *p = command + command_index;
         size_t pos;
         
-        memmove (p + 1, p, len - command_index);
+        memmove (p + 1, p, len - command_index + 1);
         *p = ch;
         
         printf ("\r\033[2K%s%s", prompt, command);
@@ -813,6 +819,11 @@ static void add_character (int ch) {
     }
     
     command[command_index++] = ch;
+    
+    if (command_index > len) {
+        command[command_index] = '\0';
+    }
+    
     printf ("%c", ch);
 
 }
@@ -909,6 +920,8 @@ static int execute (char *prog, char *args, int saved_stdout) {
     size_t argc = 1;
     
     int wstatus;
+    pid_t pid;
+    
     size_t i = 1;
     
     for (temp = args; *temp; temp++) {
@@ -958,7 +971,7 @@ static int execute (char *prog, char *args, int saved_stdout) {
         
         terminal_set_signal_mode (1);
         
-        if (!fork ()) {
+        if (!(pid = fork ())) {
         
             if (saved_stdout >= 0) {
                 close (saved_stdout);
@@ -1042,7 +1055,9 @@ static int execute (char *prog, char *args, int saved_stdout) {
     
     }
     
-    wait (&wstatus);
+    if (pid < 0 || waitpid (pid, &wstatus, 0) < 0) {
+        return 1;
+    }
     
     free (p_args);
     free (argv);
@@ -1571,18 +1586,65 @@ static int process_command (const char *command) {
 int main (int argc, char **argv) {
 
     char *temp;
-    int ch, history_index;
+    int history_index, ch, i;
     
     install_builtins ();
     
     atexit (restore_terminal_input);
     initialize_terminal_input ();
     
-    if (argc > 1) {
+    if (argc && *argv) {
     
-        int i;
+        char *p;
+        program_name = *argv;
         
-        for (i = 1; i < argc; i++) {
+        if ((p = strrchr (program_name, '/')) || (p = strrchr (program_name, '\\'))) {
+            program_name = (p + 1);
+        }
+    
+    }
+    
+    state = xmalloc (sizeof (*state));
+    parse_args (argc, argv, 1);
+    
+    if (state->nb_args > 0) {
+    
+        int wstatus, pid;
+        
+        for (i = 1; i < state->nb_args; i++) {
+            //
+        }
+        
+        if (!(pid = fork ())) {
+        
+            char *child_argv[2] = { 0 };
+            
+            child_argv[0] = state->args[0];
+            execve (child_argv[0], child_argv, __environ);
+            
+            _exit (127);
+        
+        }
+        
+        if (pid < 0) {
+            return 1;
+        }
+        
+        while (waitpid (pid, &wstatus, 0) < 0) {
+        
+            if (errno != EINTR) {
+                return 1;
+            }
+        
+        }
+        
+        return wstatus != 0;
+    
+    }
+    
+    if (state->nb_files > 0) {
+    
+        for (i = 0; i < state->nb_files; i++) {
         
             FILE *fp;
             
@@ -1595,7 +1657,7 @@ int main (int argc, char **argv) {
             void *load_line_internal_data = NULL;
             int ret = 0;
             
-            if (!(fp = fopen (argv[i], "r"))) {
+            if (!(fp = fopen (state->files[i], "r"))) {
                 continue;
             }
             
@@ -1634,6 +1696,8 @@ int main (int argc, char **argv) {
     
     for (;;) {
     
+        int escape_state = 0, escape_parameter = 0;
+        
         if (command) {
             memset (command, 0, command_capacity);
         }
@@ -1646,6 +1710,10 @@ int main (int argc, char **argv) {
         
         while ((ch = getchar ()) != EOF) {
         
+            if (ch < 0x20 || ch == 127) {
+                escape_state = 0;
+            }
+            
             if (ch == '\t') {
             
                 complete_command ();
@@ -1664,10 +1732,10 @@ int main (int argc, char **argv) {
             
             if (ch == '\x01') {
             
-                if (command) {
+                if (command && command_index > 0) {
                 
+                    printf ("\033[%zuD", command_index);
                     command_index = 0;
-                    printf ("\r%s", prompt);
                 
                 }
                 
@@ -1777,15 +1845,59 @@ int main (int argc, char **argv) {
             
             if (ch == '\x1B') {
             
-                if ((ch = getchar ()) != '[') {
+                escape_state = 1;
+                escape_parameter = 0;
+                
+                continue;
+            
+            }
+            
+            if (escape_state == 1) {
+            
+                escape_state = 0;
+                
+                if (ch == '[') {
+                
+                    escape_state = 2;
+                    continue;
+                
+                }
+            
+            }
+            
+            if (escape_state == 2) {
+            
+                if (ch >= 0x20 && ch <= 0x3F) {
+                
+                    if (!escape_parameter && (ch == '2' || ch == '3')) {
+                        escape_parameter = ch;
+                    } else {
+                        escape_parameter = -1;
+                    }
+                    
+                    continue;
+                
+                }
+                
+                escape_state = 0;
+                
+                if (ch == '~') {
+                
+                    if (escape_parameter != '2' && escape_parameter != '3') {
+                        continue;
+                    }
+                    
+                    ch = escape_parameter;
+                
+                } else if (escape_parameter) {
                     continue;
                 }
                 
-                switch (getchar ()) {
+                switch (ch) {
                 
                     case '2': {
                     
-                        if (getchar () != '~' || !command) {
+                        if (!command) {
                             break;
                         }
                         
@@ -1798,7 +1910,7 @@ int main (int argc, char **argv) {
                     
                         size_t len;
                         
-                        if (getchar () != '~' || !command) {
+                        if (!command) {
                             break;
                         }
                         
@@ -1827,13 +1939,19 @@ int main (int argc, char **argv) {
                             break;
                         }
                         
-                        memset (command, 0, command_index);
+                        memset (command, 0, command_capacity);
                         
                         temp = vec_history.data[--history_index];
                         printf ("\r\033[2K%s", prompt);
                         
                         command_index = 0;
-                        while (*temp) { add_character (*temp); temp++; }
+                        
+                        while (*temp) {
+                        
+                            add_character (*temp);
+                            temp++;
+                        
+                        }
                         
                         break;
                     
@@ -1843,7 +1961,7 @@ int main (int argc, char **argv) {
                     
                         if (history_index < vec_history.length) {
                         
-                            memset (command, 0, command_index);
+                            memset (command, 0, command_capacity);
                             
                             printf ("\r\033[2K%s", prompt);
                             command_index = 0;
@@ -1902,7 +2020,7 @@ int main (int argc, char **argv) {
                     
                     case 'H': {
                     
-                        if (command) {
+                        if (command && command_index > 0) {
                         
                             printf ("\033[%zuD", command_index);
                             command_index = 0;
@@ -1933,7 +2051,13 @@ int main (int argc, char **argv) {
         }
         
         if (!command || !*command) {
+        
+            if (ch == EOF) {
+                break;
+            }
+            
             continue;
+        
         }
         
         if (vec_history.length > 0) {
@@ -1949,6 +2073,10 @@ int main (int argc, char **argv) {
         }
         
         process_command (command);
+        
+        if (ch == EOF) {
+            break;
+        }
     
     }
     

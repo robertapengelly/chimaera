@@ -411,6 +411,23 @@ int main (int argc, char **argv) {
     
     if (ioctl (STDOUT_FILENO, TIOCGWINSZ, &size) == 0 && size.ws_col) {
         line_width = size.ws_col;
+    } else {
+    
+        const char *value = getenv ("COLUMNS");
+        
+        unsigned long parsed;
+        char *end;
+        
+        if (value && *value >= '0' && *value <= '9') {
+        
+            parsed = strtoul (value, &end, 10);
+            
+            if (!*end && parsed && parsed <= 65535) {
+                line_width = (uint32_t) parsed;
+            }
+        
+        }
+    
     }
     
     if (state->nb_paths > 0) {

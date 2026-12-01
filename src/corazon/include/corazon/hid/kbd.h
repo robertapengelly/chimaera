@@ -4,6 +4,24 @@
 #ifndef     _KBD_H
 #define     _KBD_H
 
+#include    <stdint.h>
+
+#define     KEY_MOD_SHIFT               0x01U
+#define     KEY_MOD_CTRL                0x02U
+#define     KEY_MOD_ALT                 0x04U
+#define     KEY_MOD_GUI                 0x08U
+#define     KEY_MOD_ALTGR               0x10U
+
+#define     KEYBOARD_SHORTCUT           0x4B00
+#define     KEYBOARD_SEQUENCE_MAX       16
+
+typedef struct {
+
+    uint32_t key, modifiers, size;
+    char sequence[KEYBOARD_SEQUENCE_MAX];
+
+} keyboard_shortcut_t;
+
 typedef enum {
 
     __KEY_INVALID,

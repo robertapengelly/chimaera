@@ -596,9 +596,10 @@ void kselect_update (struct thread *thread) {
         return;
     }
     
-    thread->select.result = ret;
     thread->select.select_state = ret < 0 ? SS_ERROR : SS_FINISHED;
-    thread->state = TS_RUN;
+    thread->select.result = ret;
+    
+    thread_set_state (thread, TS_RUN);
     
 #if     defined (__AMD64__)
     thread->regs.rax = (uintptr_t) ret;
@@ -714,7 +715,7 @@ int kselect (int nfds, uintptr_t read_address, uintptr_t write_address, uintptr_
     }
     
     thread->select.select_state = SS_STARTED;
-    thread->state = TS_SELECT;
+    thread_set_state (thread, TS_SELECT);
     
     return -EAGAIN;
 

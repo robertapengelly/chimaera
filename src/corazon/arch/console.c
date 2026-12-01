@@ -1,12 +1,12 @@
 /******************************************************************************
  * @file            console.c
  *****************************************************************************/
+#include    <corazon/hid/kbd.h>
 #include    <corazon/tasking/process.h>
 #include    <corazon/utils/misc.h>
 #include    <corazon/video/cga.h>
 #include    <corazon/video/ega.h>
-#include    <corazon/video/framebuffer.h>
-#include    <corazon/video/ttf.h>
+#include    <corazon/video/fb.h>
 #include    <corazon/console.h>
 
 #include    <errno.h>
@@ -244,18 +244,6 @@ void console_switch (console_t *console) {
     
         g_console->active = 1;
         
-        if (ttf_font_loaded && (g_console->cell_width != ttf_font_width || g_console->cell_height != ttf_font_height)) {
-        
-            g_console->cell_width = ttf_font_width;
-            g_console->cell_height = ttf_font_height;
-            
-            g_console->usable_height = console_get_pixel_height () - (console_get_pixel_height () % ttf_font_height);
-            
-            if (g_console->buffer && g_console->clear) {
-                g_console->clear (g_console);
-            }
-        }
-        
         if (g_console->refresh) {
             g_console->refresh (g_console);
         }
@@ -330,15 +318,9 @@ void console_font_activate (void) {
     uintptr_t flags = console_save_interrupts ();
     
     console_hide_cursor (g_console);
-    ttf_font_loaded = 1;
     
     if (g_console) {
     
-        g_console->cell_width = ttf_font_width;
-        g_console->cell_height = ttf_font_height;
-        
-        g_console->usable_height = console_get_pixel_height () - (console_get_pixel_height () % ttf_font_height);
-        
         if (g_console->buffer && g_console->clear) {
             g_console->clear (g_console);
         }
@@ -592,11 +574,11 @@ static void console_control_sequence (console_t *console, char command) {
     
         if (console->escape_parameters[0] == 1049) {
         
-            if (command == 'h' || command == 'l') {
+            if (!console->display_owner && (command == 'h' || command == 'l')) {
                 console_alternate_screen (console, command == 'h');
             }
         
-        } else if (console->escape_parameters[0] == 25) {
+        } else if (console->escape_parameters[0] == 25 && !console->display_owner) {
         
             if (command == 'h') {
                 console->cursor_enabled = 1;
@@ -1127,9 +1109,159 @@ static void console_echo_input (console_t *console) {
 
 }
 
+struct keyboard_registration {
+
+    keyboard_shortcut_t shortcut;
+    struct keyboard_registration *next;
+
+};
+
+struct keyboard_channel {
+
+    console_t *console;
+    struct process *owner;
+    
+    struct keyboard_registration *shortcuts;
+    struct keyboard_channel *next;
+    
+    char *input;
+    size_t capacity, head, count;
+
+};
+
+static struct keyboard_channel *keyboard_channels = 0;
+
+static int keyboard_enqueue (struct keyboard_channel *channel, const char *input, size_t size) {
+
+    char *buffer;
+    size_t i, capacity, tail;
+    
+    if (!size) {
+        return 1;
+    }
+    
+    if (size > SIZE_MAX - (PAGE_SIZE - 1) - channel->count) {
+        return 0;
+    }
+    
+    if (size > channel->capacity - channel->count) {
+    
+        capacity = channel->count + size;
+        
+        if (capacity <= SIZE_MAX - (PAGE_SIZE - 1) - CONSOLE_INPUT_SIZE) {
+            capacity += CONSOLE_INPUT_SIZE;
+        }
+        
+        if (!(buffer = kmalloc (capacity))) {
+            return 0;
+        }
+        
+        for (i = 0; i < channel->count; i++) {
+            buffer[i] = channel->input[i < channel->capacity - channel->head ? channel->head + i : i - (channel->capacity - channel->head)];
+        }
+        
+        if (channel->input) {
+            kfree (channel->input);
+        }
+        
+        channel->input = buffer;
+        channel->capacity = capacity;
+        channel->head = 0;
+    
+    }
+    
+    tail = channel->count < channel->capacity - channel->head ? channel->head + channel->count : channel->count - (channel->capacity - channel->head);
+    
+    for (i = 0; i < size; i++) {
+    
+        channel->input[tail++] = input[i];
+        
+        if (tail == channel->capacity) {
+            tail = 0;
+        }
+    
+    }
+    
+    channel->count += size;
+    return 1;
+
+}
+
+static struct keyboard_channel *keyboard_find_channel (console_t *console, uint32_t pid) {
+
+    struct keyboard_channel *channel;
+    
+    for (channel = keyboard_channels; channel; channel = channel->next) {
+    
+        if (channel->console == console && channel->owner && channel->owner->pid == pid) {
+            return channel;
+        }
+    
+    }
+    
+    return 0;
+
+}
+
+int console_input_shortcut (uint32_t key, uint32_t modifiers) {
+
+    struct keyboard_channel *channel;
+    struct keyboard_registration *entry;
+    
+    uintptr_t flags = console_save_interrupts ();
+    int matched = 0;
+    
+    if (g_console && g_console->display_owner) {
+    
+        for (channel = keyboard_channels; channel && !matched; channel = channel->next) {
+        
+            if (channel->console != g_console || !channel->owner) {
+                continue;
+            }
+            
+            for (entry = channel->shortcuts; entry; entry = entry->next) {
+            
+                if (entry->shortcut.key == key && entry->shortcut.modifiers == modifiers) {
+                
+                    keyboard_enqueue (channel, entry->shortcut.sequence, entry->shortcut.size);
+                    
+                    matched = 1;
+                    break;
+                
+                }
+            
+            }
+        
+        }
+    
+    }
+    
+    console_restore_interrupts (flags);
+    return matched;
+
+}
+
+void console_release_keyboard (struct process *process) {
+
+    struct keyboard_channel *channel;
+    uintptr_t flags = console_save_interrupts ();
+    
+    for (channel = keyboard_channels; channel; channel = channel->next) {
+    
+        if (channel->owner == process) {
+            channel->owner = 0;
+        }
+    
+    }
+    
+    console_restore_interrupts (flags);
+
+}
+
 /* Feed the active console from the keyboard interrupt handler. */
 void console_input_char (char ch) {
 
+    struct keyboard_channel *channel;
     console_t *console;
     
     struct thread *reader;
@@ -1142,6 +1274,15 @@ void console_input_char (char ch) {
     
     if (!console) {
     
+        console_restore_interrupts (flags);
+        return;
+    
+    }
+    
+    if (console->display_owner && (channel = keyboard_find_channel (console, console->keyboard_focus))) {
+    
+        keyboard_enqueue (channel, &ch, 1);
+        
         console_restore_interrupts (flags);
         return;
     
@@ -1248,7 +1389,7 @@ void console_input_char (char ch) {
         reader->regs.eax = (uintptr_t) result;
 #endif
         
-        reader->state = TS_RUN;
+        thread_set_state (reader, TS_RUN);
         reader->state_private_data = 0;
         
         console->input_reader = 0;
@@ -1263,6 +1404,269 @@ void console_input_char (char ch) {
 #include    <corazon/vfs/vfs.h>
 
 #include    <sys/ioctl.h>
+
+static int keyboard_read (void *data, void *buf, size_t count) {
+
+    struct keyboard_channel *channel = ((struct fs_node *) data)->data;
+    struct thread *thread = thread_get_current ();
+    
+    uintptr_t flags;
+    size_t first;
+    
+    int result;
+    
+    if (!thread || channel->owner != thread->owner) {
+        return -EPERM;
+    }
+    
+    if (!count) {
+        return 0;
+    }
+    
+    flags = console_save_interrupts ();
+    
+    if (!channel->count) {
+    
+        console_restore_interrupts (flags);
+        return -EAGAIN;
+    
+    }
+    
+    if (count > channel->count) {
+        count = channel->count;
+    }
+    
+    if (count > INT32_MAX) {
+        count = INT32_MAX;
+    }
+    
+    first = channel->capacity - channel->head;
+    
+    if (first > count) {
+        first = count;
+    }
+    
+    if (!mmu_user_buffer_valid (thread->owner->pd, (uintptr_t) buf, count, 1) ||
+        !mmu_copy_user (thread->owner->pd, (uintptr_t) buf, channel->input + channel->head, first, 1) ||
+        (first < count && !mmu_copy_user (thread->owner->pd, (uintptr_t) buf + first, channel->input, count - first, 1))) {
+        result = -EFAULT;
+    } else {
+    
+        channel->head = count < channel->capacity - channel->head ? channel->head + count : count - (channel->capacity - channel->head);
+        
+        channel->count -= count;
+        result = (int) count;
+    
+    }
+    
+    console_restore_interrupts (flags);
+    return result;
+
+}
+
+static int keyboard_poll (void *data) {
+
+    struct keyboard_channel *channel = ((struct fs_node *) data)->data;
+    return channel->count ? VFS_POLLIN : 0;
+
+}
+
+static int keyboard_ioctl (void *data, unsigned long request, void *arg) {
+
+    struct keyboard_channel *channel = ((struct fs_node *) data)->data, *other;
+    struct thread *thread = thread_get_current ();
+    
+    struct keyboard_registration *entry, **link;
+    keyboard_shortcut_t shortcut;
+    
+    uintptr_t flags;
+    int ret = 0;
+    
+    if (!thread || channel->owner != thread->owner) {
+        return -EPERM;
+    }
+    
+    if (request != KEYBOARD_SHORTCUT) {
+        return -ENOTTY;
+    }
+    
+    if (!mmu_copy_user (thread->owner->pd, (uintptr_t) arg, &shortcut, sizeof (shortcut), 0)) {
+        return -EFAULT;
+    }
+    
+    if (!shortcut.key || shortcut.key >= (uint32_t) __KEY_LAST || shortcut.size > KEYBOARD_SEQUENCE_MAX ||
+        (shortcut.modifiers & ~(KEY_MOD_SHIFT | KEY_MOD_CTRL | KEY_MOD_ALT | KEY_MOD_GUI | KEY_MOD_ALTGR))) {
+        return -EINVAL;
+    }
+    
+    flags = console_save_interrupts ();
+    
+    for (other = keyboard_channels; other; other = other->next) {
+    
+        if (other == channel || other->console != channel->console || !other->owner || !shortcut.size) {
+            continue;
+        }
+        
+        for (entry = other->shortcuts; entry; entry = entry->next) {
+        
+            if (entry->shortcut.key == shortcut.key && entry->shortcut.modifiers == shortcut.modifiers) {
+            
+                ret = -EBUSY;
+                goto done;
+            
+            }
+        
+        }
+    
+    }
+    
+    for (link = &channel->shortcuts; *link; link = &(*link)->next) {
+    
+        if ((*link)->shortcut.key == shortcut.key && (*link)->shortcut.modifiers == shortcut.modifiers) {
+            break;
+        }
+    
+    }
+    
+    if (!shortcut.size) {
+    
+        if ((entry = *link)) {
+        
+            *link = entry->next;
+            kfree (entry);
+        
+        }
+    
+    } else {
+    
+        if (!*link) {
+        
+            if (!(entry = kmalloc (sizeof (*entry)))) {
+            
+                ret = -ENOMEM;
+                goto done;
+            
+            }
+            
+            entry->next = 0;
+            *link = entry;
+        
+        }
+        
+        (*link)->shortcut = shortcut;
+    
+    }
+
+done:
+    
+    console_restore_interrupts (flags);
+    return ret;
+
+}
+
+static void keyboard_close (void *data) {
+
+    struct fs_node *node = (struct fs_node *) data;
+    
+    struct keyboard_channel *channel = node->data, **link;
+    struct keyboard_registration *entry;
+    
+    uintptr_t flags = console_save_interrupts ();
+    
+    for (link = &keyboard_channels; *link && *link != channel; link = &(*link)->next) {}
+    
+    if (*link) {
+        *link = channel->next;
+    }
+    
+    while ((entry = channel->shortcuts)) {
+    
+        channel->shortcuts = entry->next;
+        kfree (entry);
+    
+    }
+    
+    if (channel->input) {
+        kfree (channel->input);
+    }
+    
+    kfree (channel);
+    kfree (node);
+    
+    console_restore_interrupts (flags);
+
+}
+
+static struct fs_node *keyboard_open (void *data, const char *path, size_t depth, int flags, int *error) {
+
+    struct thread *thread = thread_get_current ();
+    
+    struct keyboard_channel *channel;
+    struct fs_node *node;
+    
+    uintptr_t saved;
+    
+    (void) data;
+    (void) path;
+    (void) flags;
+    
+    if (depth || !thread || !thread->owner || !thread->owner->console) {
+    
+        *error = depth ? -ENOTDIR : -ENODEV;
+        return 0;
+    
+    }
+    
+    saved = console_save_interrupts ();
+    
+    if (keyboard_find_channel (thread->owner->console, thread->owner->pid)) {
+    
+        *error = -EBUSY;
+        
+        console_restore_interrupts (saved);
+        return 0;
+    
+    }
+    
+    if (!(channel = kmalloc (sizeof (*channel)))) {
+    
+        *error = -ENOMEM;
+        
+        console_restore_interrupts (saved);
+        return 0;
+    
+    }
+    
+    if (!(node = kmalloc (sizeof (*node)))) {
+    
+        kfree (channel);
+        *error = -ENOMEM;
+        
+        console_restore_interrupts (saved);
+        return 0;
+    
+    }
+    
+    memset (channel, 0, sizeof (*channel));
+    memset (node, 0, sizeof (*node));
+    
+    channel->owner = thread->owner;
+    channel->console = thread->owner->console;
+    channel->next = keyboard_channels;
+    
+    keyboard_channels = channel;
+    
+    node->data   = channel;
+    node->flags  = INO_CHR;
+    node->kread  = keyboard_read;
+    node->kpoll  = keyboard_poll;
+    node->kioctl = keyboard_ioctl;
+    node->kclose = keyboard_close;
+    
+    console_restore_interrupts (saved);
+    return node;
+
+}
 
 static int console_read (void *data, void *buf, size_t count) {
 
@@ -1331,7 +1735,7 @@ static int console_read (void *data, void *buf, size_t count) {
     console->input_address = (uintptr_t) buf;
     console->input_length = count;
     
-    thread->state = TS_WAITIO;
+    thread_set_state (thread, TS_WAITIO);
     thread->state_private_data = console;
     
     console_restore_interrupts (flags);
@@ -1490,9 +1894,218 @@ struct fs_node *console_open (void *data, const char *path, size_t depth) {
 
 }
 
+static int display_ioctl (void *data, unsigned long request, void *arg) {
+
+    struct fs_node *node = (struct fs_node *) data;
+    struct thread *thread = thread_get_current ();
+    
+    console_t *console;
+    uintptr_t flags;
+    
+    display_info_t info;
+    display_rect_t rect;
+    
+    uint32_t x, y, colour, pid;
+    int active, ret = 0;
+    
+    if (!node || !(console = (console_t *) node->data) || !thread) {
+        return -EFAULT;
+    }
+    
+    if (!console->buffer || !console->putpixel || !console->make_colour || !console->refresh) {
+        return -ENODEV;
+    }
+    
+    info.type = console_get_type ();
+    info.width = console_get_pixel_width ();
+    info.height = console_get_pixel_height ();
+    
+    if (request == DISPLAY_SET_INPUT_FOCUS) {
+    
+        if (!arg || !mmu_copy_user (thread->owner->pd, (uintptr_t) arg, &pid, sizeof (pid), 0)) {
+            return -EFAULT;
+        }
+        
+        flags = console_save_interrupts ();
+        
+        if (console->display_owner != node) {
+            ret = -EPERM;
+        } else {
+            console->keyboard_focus = pid;
+        }
+        
+        console_restore_interrupts (flags);
+        return ret;
+    
+    }
+    
+    if (request == DISPLAY_GET_INFO) {
+    
+        if (!arg) {
+            return -EFAULT;
+        }
+        
+        if (thread->user_mode) {
+            return mmu_copy_user (thread->owner->pd, (uintptr_t) arg, &info, sizeof (info), 1) ? 0 : -EFAULT;
+        }
+        
+        memcpy (arg, &info, sizeof (info));
+        return 0;
+    
+    }
+    
+    if (request == DISPLAY_FILL_RECT) {
+    
+        if (!arg) {
+            return -EFAULT;
+        }
+        
+        if (thread->user_mode) {
+        
+            if (!mmu_copy_user (thread->owner->pd, (uintptr_t) arg, &rect, sizeof (rect), 0)) {
+                return -EFAULT;
+            }
+        
+        } else {
+            memcpy (&rect, arg, sizeof (rect));
+        }
+        
+        if (rect.x > info.width || rect.y > info.height || rect.width > info.width - rect.x || rect.height > info.height - rect.y) {
+            return -EINVAL;
+        }
+    
+    }
+    
+    flags = console_save_interrupts ();
+    
+    if (request == DISPLAY_BEGIN) {
+    
+        if (console->display_owner || console->alternate_screen) {
+            ret = -EBUSY;
+        } else {
+        
+            console_hide_cursor (console);
+            console_alternate_screen (console, 1);
+            
+            if (!console->alternate_screen) {
+            
+                console_show_cursor (console);
+                ret = -ENOMEM;
+            
+            } else {
+            
+                console->cursor_enabled = 0;
+                console->display_owner = node;
+            
+            }
+        
+        }
+    
+    } else if (request == DISPLAY_FILL_RECT || request == DISPLAY_PRESENT) {
+    
+        if (console->display_owner != node) {
+            ret = -EPERM;
+        } else if (request == DISPLAY_FILL_RECT) {
+        
+            colour = console->make_colour ((uint8_t) (rect.colour >> 16), (uint8_t) (rect.colour >> 8), (uint8_t) rect.colour);
+            
+            active = console->active;
+            console->active = 0;
+            
+            if (console->fill_rect) {
+                console->fill_rect (console, rect.x, rect.y, rect.width, rect.height, colour);
+            } else {
+            
+                for (y = rect.y; y < rect.y + rect.height; y++) {
+                
+                    for (x = rect.x; x < rect.x + rect.width; x++) {
+                        console->putpixel (console, x, y, colour);
+                    }
+                
+                }
+            
+            }
+            
+            console->active = active;
+        
+        } else if (console->active) {
+            console->refresh (console);
+        }
+    
+    } else {
+        ret = -ENOTTY;
+    }
+    
+    console_restore_interrupts (flags);
+    return ret;
+
+}
+
+static void display_close (void *data) {
+
+    struct fs_node *node = (struct fs_node *) data;
+    console_t *console = (console_t *) node->data;
+    
+    uintptr_t flags = console_save_interrupts ();
+    
+    if (console && console->display_owner == node) {
+    
+        console->display_owner = 0;
+        console->keyboard_focus = 0;
+        
+        console_alternate_screen (console, 0);
+        console_show_cursor (console);
+    
+    }
+    
+    console_restore_interrupts (flags);
+    kfree (node);
+
+}
+
+static struct fs_node *display_open (void *data, const char *path, size_t depth, int flags, int *error) {
+
+    struct thread *thread = thread_get_current ();
+    struct fs_node *node;
+    
+    (void) data;
+    (void) path;
+    (void) flags;
+    
+    if (depth) {
+    
+        *error = -ENOTDIR;
+        return 0;
+    
+    }
+    
+    if (!(node = kmalloc (sizeof (*node)))) {
+    
+        *error = -ENOMEM;
+        return 0;
+    
+    }
+    
+    memset (node, 0, sizeof (*node));
+    
+    if (thread && thread->owner) {
+        node->data = thread->owner->console;
+    }
+    
+    if (!node->data) {
+        node->data = g_console;
+    }
+    
+    node->flags  = INO_CHR;
+    node->kclose = display_close;
+    node->kioctl = display_ioctl;
+    
+    return node;
+
+}
+
 void console_install (void) {
 
-    const char *name = "/dev/console";
     struct fs_node *node = 0;
     
     if (node = kmalloc (sizeof (*node))) {
@@ -1502,7 +2115,29 @@ void console_install (void) {
         node->kopen = console_open;
         node->flags = INO_CHR;
         
-        vfs_mount (name, node);
+        vfs_mount ("/dev/console", node);
+    
+    }
+    
+    if (node = kmalloc (sizeof (*node))) {
+    
+        memset (node, 0, sizeof (*node));
+        
+        node->kopen_flags = display_open;
+        node->flags = INO_CHR;
+        
+        vfs_mount ("/dev/display", node);
+    
+    }
+    
+    if (node = kmalloc (sizeof (*node))) {
+    
+        memset (node, 0, sizeof (*node));
+        
+        node->kopen_flags = keyboard_open;
+        node->flags = INO_CHR;
+        
+        vfs_mount ("/dev/kbd", node);
     
     }
 

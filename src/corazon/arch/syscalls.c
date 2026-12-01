@@ -327,6 +327,13 @@ static int handle_syscall_compat32 (struct regs *r) {
         
         }
         
+        case 0x25: {                    /* kill */
+        
+            r->rax = (uint32_t) process_kill ((int32_t) r->rbx, (int32_t) r->rcx);
+            break;
+        
+        }
+        
         case 0x26: {                    /* rename */
         
             r->rax = (uint32_t) krename ((uint32_t) r->rbx, (uint32_t) r->rcx);
@@ -508,6 +515,48 @@ static int handle_syscall_compat32 (struct regs *r) {
         case 0x109: {                   /* clock_gettime */
         
             r->rax = (uint32_t) syscall_clock_gettime ((int32_t) r->rbx, (uint32_t) r->rcx, 1);
+            break;
+        
+        }
+        
+        case 0x1000: {                  /* ipc_send */
+        
+            r->rax = ipc_send ((uint32_t) r->rbx, (const ipc_message_t *) r->rcx, r);
+            break;
+        
+        }
+        
+        case 0x1001: {                  /* ipc_recieve */
+        
+            r->rax = ipc_receive ((uint32_t) r->rbx, (ipc_message_t *) r->rcx, r);
+            break;
+        
+        }
+        
+        case 0x1002: {                  /* ipc_send_recieve */
+        
+            r->rax = ipc_sendrec ((uint32_t) r->rbx, (ipc_message_t *) r->rcx, r);
+            break;
+        
+        }
+        
+        case 0x1003: {
+        
+            r->rax = ipc_send_type ((const ipc_message_t *) r->rbx, r);
+            break;
+        
+        }
+        
+        case 0x1004: {
+        
+            r->rax = ipc_receive_type ((uint32_t) r->rbx, (ipc_message_t *) r->rcx, r);
+            break;
+        
+        }
+        
+        case 0x1005: {
+        
+            r->rax = ipc_sendrec_type ((ipc_message_t *) r->rbx, r);
             break;
         
         }
@@ -726,6 +775,13 @@ int handle_syscall (struct regs *r) {
         
         }
         
+        case 0x3E: {                    /* kill */
+        
+            r->rax = (uintptr_t) process_kill ((int) r->rdi, (int) r->rsi);
+            break;
+        
+        }
+        
         case 0x4D: {                    /* ftruncate */
         
             if ((int64_t) r->rsi < 0) {
@@ -841,6 +897,27 @@ int handle_syscall (struct regs *r) {
         case 0x1002: {                  /* ipc_send_recieve */
         
             r->rax = ipc_sendrec ((uint32_t) r->rdi, (ipc_message_t *) r->rsi, r);
+            break;
+        
+        }
+        
+        case 0x1003: {
+        
+            r->rax = ipc_send_type ((const ipc_message_t *) r->rdi, r);
+            break;
+        
+        }
+        
+        case 0x1004: {
+        
+            r->rax = ipc_receive_type ((uint32_t) r->rdi, (ipc_message_t *) r->rsi, r);
+            break;
+        
+        }
+        
+        case 0x1005: {
+        
+            r->rax = ipc_sendrec_type ((ipc_message_t *) r->rdi, r);
             break;
         
         }
@@ -998,6 +1075,13 @@ static int handle_syscall (struct regs *r) {
         case 0x21: {                    /* access */
         
             r->eax = (uintptr_t) kaccess (r->ebx, (int) r->ecx);
+            break;
+        
+        }
+        
+        case 0x25: {                    /* kill */
+        
+            r->eax = (uintptr_t) process_kill ((int) r->ebx, (int) r->ecx);
             break;
         
         }
@@ -1183,6 +1267,27 @@ static int handle_syscall (struct regs *r) {
         case 0x1002: {                  /* ipc_send_recieve */
         
             r->eax = ipc_sendrec ((uint32_t) r->ebx, (ipc_message_t *) r->ecx, r);
+            break;
+        
+        }
+        
+        case 0x1003: {
+        
+            r->eax = ipc_send_type ((const ipc_message_t *) r->ebx, r);
+            break;
+        
+        }
+        
+        case 0x1004: {
+        
+            r->eax = ipc_receive_type ((uint32_t) r->ebx, (ipc_message_t *) r->ecx, r);
+            break;
+        
+        }
+        
+        case 0x1005: {
+        
+            r->eax = ipc_sendrec_type ((ipc_message_t *) r->ebx, r);
             break;
         
         }

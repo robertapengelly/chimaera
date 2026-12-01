@@ -5,7 +5,6 @@
 #include    <corazon/tasking/process.h>
 #include    <corazon/utils/misc.h>
 #include    <corazon/vfs/vfs.h>
-#include    <corazon/video/ttf.h>
 #include    <corazon/acpi.h>
 #include    <corazon/console.h>
 #include    <corazon/cpu.h>
@@ -267,7 +266,7 @@ void kmain (struct boot_info *info) {
     
     if (physical_mem < minimum_mem) {
     
-        kprintf ("panic: Corazon requires at least 16 MiB of memory\n");
+        kprintf ("panic: Corazon requires at least 64 MiB of memory\n");
         
         for (;;) {
         
@@ -310,7 +309,7 @@ void kmain (struct boot_info *info) {
     
     if (physical_mem < minimum_mem) {
     
-        kprintf ("panic: Corazon requires at least 8 MiB of memory\n");
+        kprintf ("panic: Corazon requires at least 16 MiB of memory\n");
         
         for (;;) {
         
@@ -357,6 +356,10 @@ void kmain (struct boot_info *info) {
         
         }
     
+    }
+    
+    if (info_copy.no_mods) {
+        mmu_mark_region_used ((uintptr_t) info_copy.mod_info, info_copy.no_mods * sizeof (*info_copy.mod_info));
     }
     
     for (i = 0; i < info_copy.no_mods; i++) {
@@ -464,9 +467,6 @@ void kmain (struct boot_info *info) {
     
     {
     
-        uintptr_t flags = save_interrupts ();
-        __asm__ __volatile__ ("cli");
-        
         dprintf ("[modules] before exec\n");
         
         for (i = 0; i < info_copy.no_mods; i++) {
@@ -500,67 +500,19 @@ void kmain (struct boot_info *info) {
         dprintf ("[splash] after removal\n");
         splash_thread = 0;
         
-        restore_interrupts (flags);
-        
         console_setbackgound (0, 0, 0);
         console_setforegound (170, 170, 170);
         
-        console_clear ();
-        
-#if     0
-        if (console_get_type () != CONSOLE_TYPE_CGA){
-        
-            const char *path = "/usr/share/fonts/truetype/SpaceMono-Bold.ttf";
-            struct fs_node *node = vfs_open (path);
-            
-            if (node) {
-            
-                off_t length = vfs_seek (node, 0, SEEK_END);
-                
-                if (length > 0 && length <= 4 * 1024 * 1024 && vfs_seek (node, 0, SEEK_SET) == 0) {
-                
-                    uint8_t *data = kmalloc ((size_t) length);
-                    
-                    if (data) {
-                    
-                        size_t read = 0;
-                        
-                        while (read < (size_t) length) {
-                        
-                            int ret = vfs_read (node, data + read, (size_t) length - read);
-                            
-                            if (ret <= 0) {
-                                break;
-                            }
-                            
-                            read += ret;
-                        
-                        }
-                        
-                        if (read == (size_t) length && console_font_load_ttf (data, (size_t) length) == 0) {
-                            dprintf ("[console] loaded %s\n", path);
-                        }
-                        
-                        kfree (data);
-                    
-                    }
-                
-                }
-                
-                vfs_close (node);
-            
-            }
-        
-        }
-#endif
-        
         console_get_current ()->cursor_enabled = 1;
+        console_clear ();
         
         if (process_create_user_process_from_file ("/sbin/init") < 0) {
             kprintf ("[fork-test] failed to start init\n");
         }
-    
+        
     }
+    
+    thread_set_state (thread_get_current (), TS_SUSPEND);
     
     for (;;) {
     

@@ -1,0 +1,74 @@
+#******************************************************************************
+# @file             Makefile.unix
+#******************************************************************************
+OBJDIR              ?=  $(CURDIR)
+SRCDIR              ?=  $(CURDIR)
+
+VPATH               :=  $(SRCDIR)
+
+ifeq ($(ARCH),AMD64)
+ASMSRC              :=  $(shell find "$(SRCDIR)" -mindepth 2 ! \( -path '*i386*' -prune \) -type f -name '*.asm')
+CSRC                :=  $(shell find "$(SRCDIR)" -mindepth 1 ! \( -path '*i386*' -prune \) -type f -name '*.c')
+else
+ASMSRC              :=  $(shell find "$(SRCDIR)" -mindepth 2 ! \( -path '*amd64*' -prune \) -type f -name '*.asm')
+CSRC                :=  $(shell find "$(SRCDIR)" -mindepth 1 ! \( -path '*amd64*' -prune \) -type f -name '*.c')
+endif
+
+OBJ                 :=  $(patsubst $(SRCDIR)/%, %, $(ASMSRC:.asm=.o) $(CSRC:.c=.o))
+OBJ                 +=  ttf.o
+
+all: libzaslon.a
+
+clean:
+
+	for f in `find . -name '*.a'`; do if [ -f $$f ]; then rm -rf $$f; fi; done
+	for f in `find . -name '*.s'`; do if [ -f $$f ]; then rm -rf $$f; fi; done
+	for f in `find . -name '*.o'`; do if [ -f $$f ]; then rm -rf $$f; fi; done
+	for f in `find . -name '*.lst'`; do if [ -f $$f ]; then rm -rf $$f; fi; done
+
+libzaslon.a: $(OBJ)
+
+	../../utils/binutils/sar r $@ $^
+	../../utils/binutils/sar s $@
+
+ifeq ($(ARCH),AMD64)
+%.o: %.s
+
+	if [ ! -d $(patsubst %/, %, $(dir $@)) ]; then mkdir -p $(patsubst %/, %, $(dir $@)); fi
+	../../utils/binutils/sasm -f win64 -l $*.lst -o $@ $<
+
+ttf.s: $(SRCDIR)/../../libttf/src/ttf.c
+
+	if [ ! -d $(patsubst %/, %, $(dir $@)) ]; then mkdir -p $(patsubst %/, %, $(dir $@)); fi
+	../../utils/scc/scc -Wall -Wextra -Werror -S -m64 -D__AMD64__ -I$(SRCDIR)/../../libc/include -I$(SRCDIR)/../../corazon/include -I$(SRCDIR)/../../libttf/include -I$(SRCDIR)/../include -o $@ $<
+
+%.s: %.c
+
+	if [ ! -d $(patsubst %/, %, $(dir $@)) ]; then mkdir -p $(patsubst %/, %, $(dir $@)); fi
+	../../utils/scc/scc -Wall -Wextra -Werror -S -m64 -D__AMD64__ -I$(SRCDIR)/../../libc/include -I$(SRCDIR)/../../corazon/include -I$(SRCDIR)/../../libttf/include -I$(SRCDIR)/../include -o $@ $<
+
+%.o: %.asm
+
+	if [ ! -d $(patsubst %/, %, $(dir $@)) ]; then mkdir -p $(patsubst %/, %, $(dir $@)); fi
+	../../utils/binutils/sasm -f win64 -D__AMD64__ -l $*.lst -o $@ $<
+else
+%.o: %.s
+
+	if [ ! -d $(patsubst %/, %, $(dir $@)) ]; then mkdir -p $(patsubst %/, %, $(dir $@)); fi
+	../../utils/binutils/sasm -f coff -D__I386__ -l $*.lst -o $@ $<
+
+ttf.s: $(SRCDIR)/../../libttf/src/ttf.c
+
+	if [ ! -d $(patsubst %/, %, $(dir $@)) ]; then mkdir -p $(patsubst %/, %, $(dir $@)); fi
+	../../utils/scc/scc -Wall -Wextra -Werror -S -m32 -D__I386__ -I$(SRCDIR)/../../libc/include -I$(SRCDIR)/../../corazon/include -I$(SRCDIR)/../../libttf/include -I$(SRCDIR)/../include -o $@ $<
+
+%.s: %.c
+
+	if [ ! -d $(patsubst %/, %, $(dir $@)) ]; then mkdir -p $(patsubst %/, %, $(dir $@)); fi
+	../../utils/scc/scc -Wall -Wextra -Werror -S -m32 -D__I386__ -I$(SRCDIR)/../../libc/include -I$(SRCDIR)/../../corazon/include -I$(SRCDIR)/../../libttf/include -I$(SRCDIR)/../include -o $@ $<
+
+%.o: %.asm
+
+	if [ ! -d $(patsubst %/, %, $(dir $@)) ]; then mkdir -p $(patsubst %/, %, $(dir $@)); fi
+	../../utils/binutils/sasm -f coff -D__I386__ -l $*.lst -o $@ $<
+endif

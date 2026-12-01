@@ -108,8 +108,30 @@ int main (int argc, char **argv) {
     
     if (terminal_get_window_size (&g_editor.screen_rows, &g_editor.screen_cols) == -1) {
     
-        g_editor.screen_cols = 80;
-        g_editor.screen_rows = 24;
+        const char *value;
+        
+        unsigned long parsed;
+        char *end;
+        
+        if ((value = getenv ("COLUMNS")) && *value >= '0' && *value <= '9') {
+        
+            parsed = strtoul (value, &end, 10);
+            
+            if (!*end && parsed && parsed <= 65535) {
+                g_editor.screen_cols = (size_t) parsed;
+            }
+        
+        }
+        
+        if ((value = getenv ("LINES")) && *value >= '0' && *value <= '9') {
+        
+            parsed = strtoul (value, &end, 10);
+            
+            if (!*end && parsed && parsed <= 65535) {
+                g_editor.screen_rows = (size_t) parsed;
+            }
+        
+        }
     
     }
     
@@ -149,6 +171,8 @@ int main (int argc, char **argv) {
                 if (g_editor.filename) {
                     free (g_editor.filename);
                 }
+                
+                fclose (fp);
             
             }
             

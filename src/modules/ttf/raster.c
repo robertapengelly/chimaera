@@ -1,25 +1,60 @@
 /******************************************************************************
- * @file            ttf.c
+ * @file            raster.c
  *****************************************************************************/
-#include    <corazon/utils/misc.h>
-#include    <corazon/video/ttf.h>
-#include    <corazon/console.h>
-
 #include    <stdint.h>
+#include    <stdio.h>
+#include    <stdlib.h>
 #include    <string.h>
 
-extern const uint8_t font8x16[256][16];
+#include    <ttf.h>
+
 uint8_t *ttf_font_bitmap = 0;
 
-uint32_t ttf_font_width = 0;
-uint32_t ttf_font_height = 0;
-uint32_t ttf_font_pitch = 0;
+size_t ttf_font_width = 0;
+size_t ttf_font_height = 0;
+size_t ttf_font_pitch = 0;
+
+uint8_t ttf_font_glyphs[128] = { 0 };
+uint32_t ttf_font_advances[128] = { 0 };
 
 int ttf_font_loaded = 0;
+
+struct ttf_font {
+
+    uint8_t *data;
+    
+    char *path;
+    size_t length;
+    
+    int monospaced;
+    struct ttf_font *next;
+
+};
+
+static ttf_font_t *ttf_fonts = 0;
+
+typedef struct ttf_cache {
+
+    ttf_font_t *face;
+    
+    size_t width, height, raster_width;
+    uint8_t *bitmap;
+    
+    uint8_t glyphs[128];
+    uint32_t advances[128];
+    
+    uintptr_t id;
+    struct ttf_cache *next;
+
+} ttf_cache_t;
+
+static ttf_cache_t *ttf_cache = 0;
+static uintptr_t ttf_cache_next_id = 1;
 
 #define     TTF_MAX_POINTS              1024
 #define     TTF_MAX_CONTOURS            64
 #define     TTF_MAX_EDGES               4096
+#define     TTF_SUBPIXEL_SAMPLES        4
 
 typedef struct {
 
@@ -61,7 +96,7 @@ typedef struct {
     uint16_t ends[TTF_MAX_CONTOURS];
     unsigned count;
     
-    uint32_t scale_x, scale_y;
+    size_t scale_x, scale_y;
     int32_t x_offset, y_offset;
 
 } ttf_raster_t;
@@ -110,7 +145,7 @@ static int ttf_table (ttf_t *font, uint32_t tag, uint32_t *offset, uint32_t *len
             
             if (!ttf_bounds (font->length, *offset, *length)) {
             
-                kprintf ("[ttf] table %08x exceeds file: offset=%lu length=%lu size=%lu\n", (unsigned) tag, (unsigned long) *offset, (unsigned long) *length, (unsigned long) font->length);
+                fprintf (stderr, "[ttf] table %08x exceeds file: offset=%lu length=%lu size=%lu\n", (unsigned) tag, (unsigned long) *offset, (unsigned long) *length, (unsigned long) font->length);
                 return 0;
             
             }
@@ -121,7 +156,7 @@ static int ttf_table (ttf_t *font, uint32_t tag, uint32_t *offset, uint32_t *len
     
     }
     
-    kprintf ("[ttf] table %08x not found\n", (unsigned) tag);
+    fprintf (stderr, "[ttf] table %08x not found\n", (unsigned) tag);
     return 0;
 
 }
@@ -143,14 +178,14 @@ static int ttf_initialize (ttf_t *font, const void *data, size_t length) {
     
     if (!p || !ttf_bounds (length, 0, 12)) {
     
-        kprintf ("[ttf] invalid input: data=%p length=%lu\n", data, (unsigned long) length);
+        fprintf (stderr, "[ttf] invalid input: data=%p length=%lu\n", data, (unsigned long) length);
         return 0;
     
     }
     
     if (ttf_u32 (p) != 0x00010000 && ttf_u32 (p) != 0x74727565) {
     
-        kprintf ("[ttf] invalid signature: %08x length=%lu\n", (unsigned) ttf_u32 (p), (unsigned long) length);
+        fprintf (stderr, "[ttf] invalid signature: %08x length=%lu\n", (unsigned) ttf_u32 (p), (unsigned long) length);
         return 0;
     
     }
@@ -174,56 +209,56 @@ static int ttf_initialize (ttf_t *font, const void *data, size_t length) {
     
     if (!font->num_glyphs) {
     
-        kprintf ("[ttf] invalid glyph count\n");
+        fprintf (stderr, "[ttf] invalid glyph count\n");
         return 0;
     
     }
     
     if (!font->num_metrics) {
     
-        kprintf ("[ttf] invalid horizontal metric count\n");
+        fprintf (stderr, "[ttf] invalid horizontal metric count\n");
         return 0;
     
     }
     
     if (font->num_metrics > font->num_glyphs) {
     
-        kprintf ("[ttf] horizontal metric count exceeds glyph count\n");
+        fprintf (stderr, "[ttf] horizontal metric count exceeds glyph count\n");
         return 0;
     
     }
     
     if (!font->advance_max) {
     
-        kprintf ("[ttf] invalid advance width\n");
+        fprintf (stderr, "[ttf] invalid advance width\n");
         return 0;
     
     }
     
     if (((int32_t) font->ascent - (int32_t) font->descent) <= 0) {
     
-        kprintf ("[ttf] invalid ascent/descent\n");
+        fprintf (stderr, "[ttf] invalid ascent/descent\n");
         return 0;
     
     }
     
     if (font->loca_format != 0 && font->loca_format != 1) {
     
-        kprintf ("[ttf] invalid loca format\n");
+        fprintf (stderr, "[ttf] invalid loca format\n");
         return 0;
     
     }
     
     if ((size_t) (font->num_glyphs + 1) * (font->loca_format ? 4 : 2) > font->loca_length) {
     
-        kprintf ("[ttf] loca table too short\n");
+        fprintf (stderr, "[ttf] loca table too short\n");
         return 0;
     
     }
     
     if ((size_t) font->num_metrics * 4 > font->hmtx_length) {
     
-        kprintf ("[ttf] hmtx table too short\n");
+        fprintf (stderr, "[ttf] hmtx table too short\n");
         return 0;
     
     }
@@ -232,7 +267,7 @@ static int ttf_initialize (ttf_t *font, const void *data, size_t length) {
     
     if (!ttf_bounds (font->cmap_length, 4, (size_t) count * 8)) {
     
-        kprintf ("[ttf] cmap directory out of bounds: count=%u length=%lu\n", (unsigned) count, (unsigned long) font->cmap_length);
+        fprintf (stderr, "[ttf] cmap directory out of bounds: count=%u length=%lu\n", (unsigned) count, (unsigned long) font->cmap_length);
         return 0;
     
     }
@@ -535,7 +570,7 @@ static int ttf_outline (const ttf_t *font, ttf_raster_t *raster, uint16_t glyph)
     
     contours = (unsigned) ttf_s16 (p);
     
-    /* A composite glyph is left in the built-in font until supported. */
+    /* Composite glyphs are not supported. */
     if (ttf_s16 (p) < 0 || contours > TTF_MAX_CONTOURS) {
         return 0;
     }
@@ -720,15 +755,14 @@ static int ttf_inside (const ttf_raster_t *raster, int32_t x, int32_t y) {
 
 }
 
-static int ttf_character_bitmap (const ttf_t *font, ttf_raster_t *raster, uint16_t ch, uint8_t *bitmap, unsigned width, unsigned height) {
+static int ttf_character_bitmap (const ttf_t *font, ttf_raster_t *raster, uint16_t ch, uint8_t *bitmap, unsigned width, unsigned height, unsigned nominal_width, uint32_t *advance_width) {
 
     uint16_t glyph = ttf_character (font, ch);
+    
     uint16_t advance;
-    
     uint32_t line_height;
-    int32_t scaled_advance;
     
-    unsigned pitch = (width + 7) / 8, row, col;
+    unsigned pitch = width, row, col, sx, sy, covered;
     
     if (!glyph) {
         return 0;
@@ -737,12 +771,16 @@ static int ttf_character_bitmap (const ttf_t *font, ttf_raster_t *raster, uint16
     advance = ttf_u16 (font->data + font->hmtx + (size_t) (glyph < font->num_metrics ? glyph : font->num_metrics - 1) * 4);
     line_height = (uint32_t) (font->ascent - font->descent);
     
-    raster->scale_x = (uint32_t) (((uint32_t) width << 16) / font->advance_max);
-    raster->scale_y = (uint32_t) (((uint32_t) height << 16) / line_height);
+    *advance_width = (uint32_t) (((uint64_t) advance * nominal_width + line_height - 1) / line_height);
     
-    scaled_advance = (int32_t) (((uint64_t) advance * raster->scale_x) >> 10);
+    if (!*advance_width) {
+        *advance_width = 1;
+    }
     
-    raster->x_offset = ((int32_t) width * 64 - scaled_advance) / 2;
+    raster->scale_x = (uint32_t) (((uint64_t) nominal_width << 16) / line_height);
+    raster->scale_y = (uint32_t) (((uint64_t) height << 16) / line_height);
+    
+    raster->x_offset = 0;
     raster->y_offset = ((int32_t) height * 64 - (int32_t) (((uint64_t) line_height * raster->scale_y) >> 10)) / 2
         + (int32_t) (((int64_t) font->ascent * raster->scale_y) >> 10);
     
@@ -758,9 +796,22 @@ static int ttf_character_bitmap (const ttf_t *font, ttf_raster_t *raster, uint16
     
         for (col = 0; col < width; col++) {
         
-            if (ttf_inside (raster, (int32_t) col * 64 + 32, (int32_t) row * 64 + 32)) {
-                bitmap[(size_t) row * pitch + (col >> 3)] |= (uint8_t) (0x80 >> (col & 7));
+            covered = 0;
+            
+            for (sy = 0; sy < TTF_SUBPIXEL_SAMPLES; sy++) {
+            
+                for (sx = 0; sx < TTF_SUBPIXEL_SAMPLES; sx++) {
+                
+                    if (ttf_inside (raster, (int32_t) col * 64 + (2 * sx + 1) * 32 / TTF_SUBPIXEL_SAMPLES,
+                        (int32_t) row * 64 + (2 * sy + 1) * 32 / TTF_SUBPIXEL_SAMPLES)) {
+                        covered++;
+                    }
+                
+                }
+            
             }
+            
+            bitmap[(size_t) row * pitch + col] = (uint8_t) ((covered * 255 + (TTF_SUBPIXEL_SAMPLES * TTF_SUBPIXEL_SAMPLES) / 2) / (TTF_SUBPIXEL_SAMPLES * TTF_SUBPIXEL_SAMPLES));
         
         }
     
@@ -771,86 +822,103 @@ static int ttf_character_bitmap (const ttf_t *font, ttf_raster_t *raster, uint16
 }
 
 /******************************************************************************
- * Rasterize an already-loaded TrueType font into the console glyph tables.
+ * Rasterize an already-loaded TrueType font into the glyph table.
  *****************************************************************************/
-int console_font_load_ttf (const void *data, size_t length) {
+int ttf_font_load (ttf_font_t *face, size_t width, size_t height) {
 
     ttf_raster_t raster;
     ttf_t font;
+    ttf_cache_t *cache;
     
     size_t glyph_size;
     uint8_t *bitmap;
     
-    uint32_t width, height, pitch, screen_height;
-    uint32_t ch, row, col;
+    uint8_t glyphs[128] = { 0 };
+    uint32_t advances[128] = { 0 };
     
+    uint32_t pitch, ch, raster_width, line_height, max_advance = 0;
     int success = 0;
     
-    if (ttf_font_loaded || !ttf_initialize (&font, data, length)) {
+    if (!face || !width || width > 64 || height < 8 || height > 64) {
         return 1;
     }
     
-    screen_height = console_get_pixel_height ();
+    for (cache = ttf_cache; cache; cache = cache->next) {
     
-    if (console_get_type () == CONSOLE_TYPE_CGA || !screen_height) {
-        return 1;
-    }
-    
-    height = 32;
-    
-    if (screen_height < 768) {
-        height = 24;
-    }
-    
-    if (screen_height < 600) {
-        height = 16;
-    }
-    
-    width = ((height / 2) + 8) & ~8;
-    pitch = (width + 7) / 8;
-    
-    if ((glyph_size = (size_t) height * pitch) > SIZE_MAX / 256) {
-        return 1;
-    }
-    
-    if (!(bitmap = kmalloc (glyph_size * 256))) {
-        return 1;
-    }
-    
-    /* Keep the built-in glyphs as fallbacks at the selected cell size. */
-    memset (bitmap, 0, glyph_size * 256);
-    
-    for (ch = 0; ch < 256; ch++) {
-    
-        uint8_t *glyph_bitmap = bitmap + (size_t) ch * glyph_size;
+        if (cache->face == face && cache->width == width && cache->height == height) {
         
-        for (row = 0; row < height; row++) {
-        
-            uint8_t bits = font8x16[ch][row * 16 / height];
+            ttf_font_bitmap = cache->bitmap;
+            ttf_font_width = cache->raster_width;
             
-            for (col = 0; col < width; col++) {
+            ttf_font_height = height;
+            ttf_font_pitch = ttf_font_width;
             
-                if (bits & (0x80 >> (col * 8 / width))) {
-                    glyph_bitmap[(size_t) row * pitch + (col >> 3)] |= (uint8_t) (0x80 >> (col & 7));
-                }
+            memcpy (ttf_font_glyphs, cache->glyphs, sizeof (ttf_font_glyphs));
+            memcpy (ttf_font_advances, cache->advances, sizeof (ttf_font_advances));
             
-            }
+            ttf_font_loaded = 1;
+            return 0;
         
         }
     
     }
     
-    if (!(raster.points = kmalloc (TTF_MAX_POINTS * sizeof (*raster.points)))) {
+    if (!ttf_initialize (&font, face->data, face->length)) {
+        return 1;
+    }
     
-        kfree (bitmap);
+    line_height = (uint32_t) (font.ascent - font.descent);
+    
+    for (ch = 32; ch < 127; ch++) {
+    
+        uint16_t glyph = ttf_character (&font, (uint16_t) ch);
+        uint32_t advance;
+        
+        if (!glyph) {
+            continue;
+        }
+        
+        advance = ttf_u16 (font.data + font.hmtx + (size_t) (glyph < font.num_metrics ? glyph : font.num_metrics - 1) * 4);
+        
+        if (advance > max_advance) {
+            max_advance = advance;
+        }
+    
+    }
+    
+    if (!max_advance) {
+        return 1;
+    }
+    
+    raster_width = (uint32_t) (((uint64_t) width * max_advance + line_height - 1) / line_height);
+    
+    if (!raster_width || raster_width > INT32_MAX / 64) {
+        return 1;
+    }
+    
+    pitch = raster_width;
+    
+    if ((glyph_size = (size_t) height * pitch) > SIZE_MAX / 256) {
+        return 1;
+    }
+    
+    if (!(bitmap = malloc (glyph_size * 256))) {
+        return 1;
+    }
+    
+    memset (bitmap, 0, glyph_size * 256);
+    
+    if (!(raster.points = malloc (TTF_MAX_POINTS * sizeof (*raster.points)))) {
+    
+        free (bitmap);
         return 1;
     
     }
     
-    if (!(raster.edges = kmalloc (TTF_MAX_EDGES * sizeof (*raster.edges)))) {
+    if (!(raster.edges = malloc (TTF_MAX_EDGES * sizeof (*raster.edges)))) {
     
-        kfree (raster.points);
-        kfree (bitmap);
+        free (raster.points);
+        free (bitmap);
         
         return 1;
     
@@ -858,28 +926,284 @@ int console_font_load_ttf (const void *data, size_t length) {
     
     for (ch = 32; ch < 127; ch++) {
     
-        if (ttf_character_bitmap (&font, &raster, (uint16_t) ch, bitmap + (size_t) ch * glyph_size, width, height)) {
+        if (ttf_character_bitmap (&font, &raster, (uint16_t) ch, bitmap + (size_t) ch * glyph_size, raster_width, height, width, &advances[ch])) {
+        
+            glyphs[ch] = 1;
             success = 1;
+        
         }
     
     }
     
-    kfree (raster.edges);
-    kfree (raster.points);
+    free (raster.edges);
+    free (raster.points);
     
     if (!success) {
     
-        kfree (bitmap);
+        free (bitmap);
         return 1;
     
     }
     
+    if (!ttf_cache_next_id || !(cache = malloc (sizeof (*cache)))) {
+    
+        free (bitmap);
+        return 1;
+    
+    }
+    
+    cache->bitmap = bitmap;
+    cache->width = width;
+    cache->height = height;
+    cache->face = face;
+    cache->raster_width = raster_width;
+    cache->id = ttf_cache_next_id++;
+    cache->next = ttf_cache;
+    
+    memcpy (cache->glyphs, glyphs, sizeof (glyphs));
+    memcpy (cache->advances, advances, sizeof (advances));
+    
+    ttf_cache = cache;
+    
+    memcpy (ttf_font_glyphs, glyphs, sizeof (glyphs));
+    memcpy (ttf_font_advances, advances, sizeof (advances));
+    
     ttf_font_bitmap = bitmap;
-    ttf_font_width = width;
+    ttf_font_width = raster_width;
     ttf_font_height = height;
     ttf_font_pitch = pitch;
     
-    console_font_activate ();
+    ttf_font_loaded = 1;
+    return 0;
+
+}
+
+static ttf_font_t *ttf_font_open (const char *path) {
+
+    ttf_font_t *face;
+    
+    ttf_t font;
+    void *data;
+    
+    FILE *fp;
+    long length;
+    
+    uint32_t ch, first_advance = 0;
+    int monospaced = 1, have_advance = 0;
+    
+    if (!path || !(fp = fopen (path, "rb"))) {
+        return 0;
+    }
+    
+    if (fseek (fp, 0, SEEK_END) != 0 || (length = ftell (fp)) <= 0 || fseek (fp, 0, SEEK_SET) != 0) {
+    
+        fclose (fp);
+        return 0;
+    
+    }
+    
+    if (!(data = malloc ((size_t) length))) {
+    
+        fclose (fp);
+        return 0;
+    
+    }
+    
+    if (fread (data, 1, (size_t) length, fp) != (size_t) length) {
+    
+        fclose (fp);
+        
+        free (data);
+        return 0;
+    
+    }
+    
+    fclose (fp);
+    
+    if (!ttf_initialize (&font, data, (size_t) length)) {
+    
+        free (data);
+        return 0;
+    
+    }
+    
+    for (ch = 32; ch < 127; ch++) {
+    
+        uint16_t glyph = ttf_character (&font, (uint16_t) ch);
+        uint32_t advance;
+        
+        if (!glyph) {
+            continue;
+        }
+        
+        advance = ttf_u16 (font.data + font.hmtx + (size_t) (glyph < font.num_metrics ? glyph : font.num_metrics - 1) * 4);
+        
+        if (have_advance && advance != first_advance) {
+            monospaced = 0;
+        }
+        
+        if (!have_advance) {
+        
+            first_advance = advance;
+            have_advance = 1;
+        
+        }
+    
+    }
+    
+    if (!(face = malloc (sizeof (*face)))) {
+    
+        free (data);
+        return 0;
+    
+    }
+    
+    face->data = data;
+    face->path = 0;
+    
+    face->monospaced = monospaced && have_advance;
+    face->length = (size_t) length;
+    face->next = 0;
+    
+    return face;
+
+}
+
+ttf_font_t *ttf_font_get (const char *path) {
+
+    ttf_font_t *face;
+    
+    if (!path) {
+        return 0;
+    }
+    
+    for (face = ttf_fonts; face; face = face->next) {
+    
+        if (strcmp (face->path, path) == 0) {
+            return face;
+        }
+    
+    }
+    
+    if (!(face = ttf_font_open (path))) {
+        return 0;
+    }
+    
+    if (!(face->path = malloc (strlen (path) + 1))) {
+    
+        free (face->data);
+        free (face);
+        return 0;
+    }
+    
+    strcpy (face->path, path);
+    
+    face->next = ttf_fonts;
+    ttf_fonts = face;
+    
+    return face;
+
+}
+
+void ttf_font_close (ttf_font_t *face) {
+
+    ttf_font_t *previous;
+    ttf_cache_t *cache, *previous_cache;
+    
+    if (!face) {
+        return;
+    }
+    
+    if (ttf_fonts == face) {
+        ttf_fonts = face->next;
+    } else {
+    
+        for (previous = ttf_fonts; previous && previous->next != face; previous = previous->next) {}
+        
+        if (previous) {
+            previous->next = face->next;
+        }
+    
+    }
+    
+    previous_cache = 0;
+    cache = ttf_cache;
+    
+    while (cache) {
+    
+        ttf_cache_t *next = cache->next;
+        
+        if (cache->face == face) {
+        
+            if (ttf_font_bitmap == cache->bitmap) {
+            
+                ttf_font_bitmap = 0;
+                ttf_font_loaded = 0;
+            
+            }
+            
+            if (previous_cache) {
+                previous_cache->next = next;
+            } else {
+                ttf_cache = next;
+            }
+            
+            free (cache->bitmap);
+            free (cache);
+        
+        } else {
+            previous_cache = cache;
+        }
+        
+        cache = next;
+    
+    }
+    
+    free (face->data);
+    free (face->path);
+    free (face);
+
+}
+
+int ttf_font_is_monospaced (const ttf_font_t *face) {
+    return face && face->monospaced;
+}
+
+uintptr_t ttf_cache_current_id (void) {
+
+    ttf_cache_t *cache;
+    
+    for (cache = ttf_cache; cache; cache = cache->next) {
+    
+        if (cache->bitmap == ttf_font_bitmap) {
+            return cache->id;
+        }
+    
+    }
+    
+    return 0;
+
+}
+
+const uint8_t *ttf_cache_pixels (uintptr_t id, size_t *length) {
+
+    ttf_cache_t *cache;
+    
+    if (!id || !length) {
+        return 0;
+    }
+    
+    for (cache = ttf_cache; cache; cache = cache->next) {
+    
+        if (cache->id == id) {
+        
+            *length = cache->raster_width * cache->height * 256;
+            return cache->bitmap;
+        
+        }
+    
+    }
+    
     return 0;
 
 }

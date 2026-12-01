@@ -66,7 +66,7 @@ static int pipe_transfer (struct thread *thread, struct fs_node *node, uintptr_t
         if (!pipe->reader.refcount) {
         
             if (!thread->pending_signal) {
-                thread->pending_signal = SIGPIPE;
+                thread_set_pending_signal (thread, SIGPIPE);
             }
             
             return -EPIPE;
@@ -180,7 +180,7 @@ static int pipe_io (struct fs_node *node, uintptr_t address, size_t count, int w
     ret = pipe_continue (thread);
     
     if (ret == -EAGAIN) {
-        thread->state = TS_PIPE;
+        thread_set_state (thread, TS_PIPE);
     } else {
         thread->pipe.node = 0;
     }
@@ -272,7 +272,7 @@ void kpipe_update (struct thread *thread) {
     }
     
     thread->pipe.node = 0;
-    thread->state = TS_RUN;
+    thread_set_state (thread, TS_RUN);
     
 #if     defined (__AMD64__)
     thread->regs.rax = (uintptr_t) ret;

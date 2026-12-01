@@ -7,7 +7,6 @@
 #include    <string.h>
 #include    <unistd.h>
 
-#define     IPC_MESSAGE_ANY                                 (1U << 0)
 #define     IPC_MESSAGE_LOAD                                (1U << 1)
 
 typedef struct {
@@ -45,14 +44,28 @@ typedef enum {
 
 } IPC_ERROR;
 
-static int ipc_receive (uint32_t source, ipc_message_t *message) {
+static int ipc_receive_type (uint32_t type, ipc_message_t *message) {
 
     int ret;
     
 #if     defined (__AMD64__)
-    __asm__ __volatile__ ("syscall" : "=a" (ret) : "a" (0x1001), "D" (source), "S" (message) : "rcx", "r11", "memory");
+    __asm__ __volatile__ ("syscall" : "=a" (ret) : "a" (0x1004), "D" (type), "S" (message) : "rcx", "r11", "memory");
 #else
-    __asm__ __volatile__ ("int 0x80" : "=a" (ret) : "a" (0x1001), "b" (source), "c" (message) : "memory");
+    __asm__ __volatile__ ("int 0x80" : "=a" (ret) : "a" (0x1004), "b" (type), "c" (message) : "memory");
+#endif
+    
+    return ret;
+
+}
+
+static int ipc_send_type (const ipc_message_t *message) {
+
+    int ret;
+    
+#if     defined (__AMD64__)
+    __asm__ __volatile__ ("syscall" : "=a" (ret) : "a" (0x1003), "D" (message) : "rcx", "r11", "memory");
+#else
+    __asm__ __volatile__ ("int 0x80" : "=a" (ret) : "a" (0x1003), "b" (message) : "memory");
 #endif
     
     return ret;
@@ -166,7 +179,7 @@ int main (int argc, char **argv) {
         
         message.type = IPC_MESSAGE_LOAD;
         
-        if (ipc_receive (IPC_MESSAGE_ANY, &message) != 0) {
+        if (ipc_receive_type (IPC_MESSAGE_LOAD, &message) != 0) {
             continue;
         }
         
@@ -193,9 +206,7 @@ int main (int argc, char **argv) {
         message.buffer = 0;
         message.size = 0;
         
-        if (!ipc_send (IPC_MESSAGE_ANY, &message)) {
-            //
-        }
+        ipc_send_type (&message);
     
     }
 

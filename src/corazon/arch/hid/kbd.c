@@ -19,7 +19,7 @@ static const uint32_t key_to_ascii_default[__KEY_LAST] = {
     'u',  'v',  'w',  'x',  'y',  'z',  '0',  '1',  '2',  '3',
     '4',  '5',  '6',  '7',  '8',  '9',  '`',  '-',  '=',  '\\',
     127,  ' ',  0,    '\t', '[',  ']',  0,    0,    0,    0,
-    0,    0,    0,    0,    0,    '\n', 0,    0,    0,    0,
+    0,    0,    0,    0,    0,    '\n', 0x1B, 0,    0,    0,
     0,    0,    0,    0,    0,    0,    0,    0,    0,    0,
     0,    0,    0,    0,    0,    0,    0,    0,    0,    0,
     0,    0,    0,    '/',  '*',  '-',  '+',  '\n', '.',  '0',
@@ -309,7 +309,25 @@ static char key_to_ascii (key_t key) {
     
     if (pressed_keys[KEY_LALT]) {
     
-        // console switching maybe???
+        if (key >= KEY_F1 && key <= KEY_F12) {
+        
+            static const char *sequences[] = {
+            
+                "\x1B[1;3P",  "\x1B[1;3Q",  "\x1B[1;3R",  "\x1B[1;3S",
+                "\x1B[15;3~", "\x1B[17;3~", "\x1B[18;3~", "\x1B[19;3~",
+                "\x1B[20;3~", "\x1B[21;3~", "\x1B[23;3~", "\x1B[24;3~"
+            
+            };
+            
+            const char *p = sequences[key - KEY_F1];
+            
+            while (*p) {
+                console_input_char (*p++);
+            }
+            
+            return 0;
+        
+        }
     
     }
     
@@ -335,6 +353,7 @@ static char key_to_ascii (key_t key) {
 static void key_pressed (key_t key, int make) {
 
     char ascii;
+    uint32_t modifiers = 0;
     
     if (key == __KEY_INVALID) {
         return;
@@ -362,6 +381,30 @@ static void key_pressed (key_t key, int make) {
         }
     
     } else {
+        return;
+    }
+    
+    if (pressed_keys[KEY_LSHIFT] || pressed_keys[KEY_RSHIFT]) {
+        modifiers |= KEY_MOD_SHIFT;
+    }
+    
+    if (pressed_keys[KEY_LCTRL] || pressed_keys[KEY_RCTRL]) {
+        modifiers |= KEY_MOD_CTRL;
+    }
+    
+    if (pressed_keys[KEY_LALT]) {
+        modifiers |= KEY_MOD_ALT;
+    }
+    
+    if (pressed_keys[KEY_LGUI] || pressed_keys[KEY_RGUI]) {
+        modifiers |= KEY_MOD_GUI;
+    }
+    
+    if (pressed_keys[KEY_ALTGR]) {
+        modifiers |= KEY_MOD_ALTGR;
+    }
+    
+    if (console_input_shortcut ((uint32_t) key, modifiers)) {
         return;
     }
     

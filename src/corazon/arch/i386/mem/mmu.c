@@ -381,6 +381,8 @@ static uintptr_t mmu_allocate_page (void) {
 
 }
 
+#define     MMAP_BASE                   0xC0000000UL
+
 #define     MAP_PRIVATE                 0x02
 #define     MAP_ANONYMOUS               0x20
 
@@ -413,7 +415,7 @@ static uint32_t *mmu_split_page (uint32_t *pd, uint32_t index, int mmap_flags) {
     
     for (i = 0; i < PAGE_TABLE_ENTRIES; i++) {
     
-        if (mmap_flags & MAP_ANONYMOUS) {
+        if ((mmap_flags & MAP_ANONYMOUS) || index >= PAGE_INDEX_4M (MMAP_BASE)) {
             pt[i] = 0;
         } else {
             pt[i] = physical | flags;
@@ -483,6 +485,8 @@ static int mmu_map_page (uintptr_t virtual, uintptr_t physical, uint32_t flags, 
         directory[pd_index] |= PG_USER;
     }
     
+    pt[pt_index] = ((uint32_t) physical & PG_ADDRESS) | PG_PRESENT | flags;
+    
     __asm__ __volatile__ (
         "mov cr3, %0"
         :
@@ -490,7 +494,6 @@ static int mmu_map_page (uintptr_t virtual, uintptr_t physical, uint32_t flags, 
         : "memory"
     );
     
-    pt[pt_index] = ((uint32_t) physical & PG_ADDRESS) | PG_PRESENT | flags;
     return 1;
 
 }
@@ -1034,8 +1037,6 @@ static int mmu_mmap_range_free (uintptr_t virtual, size_t size) {
     return 1;
 
 }
-
-#define     MMAP_BASE                   0xC0000000UL
 
 /******************************************************************************
  * @function        mmap

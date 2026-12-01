@@ -5,7 +5,6 @@
 
 #include    <corazon/console.h>
 #include    <corazon/video/cga.h>
-#include    <corazon/video/ttf.h>
 
 #include    <stddef.h>
 #include    <stdint.h>
@@ -22,8 +21,8 @@
 extern const uint8_t font4x8[256][8];
 #define     CGA_BUFFER_SIZE             0x4000
 
-#define     FONT_HEIGHT                 (ttf_font_loaded ? ttf_font_height : 8)
-#define     FONT_WIDTH                  (ttf_font_loaded ? ttf_font_width : 4)
+#define     FONT_HEIGHT                 8
+#define     FONT_WIDTH                  4
 
 static volatile uint8_t *buffer = 0;
 
@@ -62,7 +61,7 @@ static size_t scanline_offset (uint32_t y) {
  *     bits 3-2  pixel 2
  *     bits 1-0  pixel 3
  ****************************************************************************/
-static void putpixel (console_t *console, uint32_t x, uint32_t y, uint8_t value) {
+static void putpixel (console_t *console, uint32_t x, uint32_t y, uint32_t value) {
 
     volatile uint8_t *pixel;
     
@@ -106,19 +105,13 @@ static void putpixel (console_t *console, uint32_t x, uint32_t y, uint8_t value)
 static void draw_char (console_t *console, uint32_t x, uint32_t y, unsigned char ch) {
 
     uint32_t column, row;
-    
-    const uint8_t *glyph = 0;
     uint8_t bits;
-    
-    if (ttf_font_loaded) {
-        glyph = ttf_font_bitmap + (size_t) ch * ttf_font_pitch * FONT_HEIGHT;
-    }
     
     for (row = 0; row < FONT_HEIGHT; row++) {
     
         for (column = 0; column < FONT_WIDTH; column++) {
         
-            bits = glyph ? glyph[(size_t) row * ttf_font_pitch + (column >> 3)] : font4x8[ch][row];
+            bits = font4x8[ch][row];
             
             if (bits & (0x80 >> (column & 7))) {
                 putpixel (console, x + column, y + row, console->foreground);
@@ -371,43 +364,11 @@ static void cga_move_cursor (console_t *console, uint32_t x, uint32_t y) {
 
 static void cga_cursor (console_t *console, int show) {
 
-    uint32_t row, col;
+    uint32_t row;
     size_t offset;
     
     if (!console->active || console->cursor_x + FONT_WIDTH > width || console->cursor_y + FONT_HEIGHT > console->usable_height) {
         return;
-    }
-    
-    if (ttf_font_loaded) {
-    
-        if (!console->buffer) {
-            return;
-        }
-        
-        for (row = 0; row < CONSOLE_CURSOR_HEIGHT; row++) {
-        
-            uint32_t y = console->cursor_y + FONT_HEIGHT - CONSOLE_CURSOR_HEIGHT + row;
-            
-            for (col = 0; col < FONT_HEIGHT; col++) {
-            
-                uint32_t x = console->cursor_x + col;
-                
-                uint8_t shift = (uint8_t) ((3 - (x & 3)) << 1);
-                uint8_t mask = (uint8_t) (3 << shift);
-                
-                uint8_t value;
-                
-                offset = scanline_offset (y) + (x >> 2);
-                value = show ? (uint8_t) (console->foreground << shift) : console->buffer[offset];
-                
-                buffer[offset] = (uint8_t) ((buffer[offset] & (uint8_t) ~mask) | (value & mask));
-            
-            }
-        
-        }
-        
-        return;
-    
     }
     
     for (row = 0; row < CONSOLE_CURSOR_HEIGHT; row++) {
@@ -491,6 +452,7 @@ int cga_initialize (console_t *console, int need_buffer, const cga_info_t *info)
     
     console->clear = cga_clear;
     console->putchar = cga_putchar;
+    console->putpixel = putpixel;
     
     console->get_width = cga_get_width;
     console->get_height = cga_get_height;

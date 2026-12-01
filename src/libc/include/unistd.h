@@ -22,8 +22,10 @@ ssize_t write (int __fd, void *__buf, size_t __nbytes);
 char *getcwd (char *__buf, size_t __size);
 int chdir (const char *__path);
 
-int close (int __fd);
+pid_t getpid (void);
 pid_t fork (void);
+
+int close (int __fd);
 
 int unlink (const char *__path);
 int rmdir (const char *__path);

@@ -1,0 +1,36 @@
+#******************************************************************************
+# @file             Makefile.unix
+#******************************************************************************
+OBJDIR              ?=  $(CURDIR)
+SRCDIR              ?=  $(CURDIR)
+
+ifeq ($(ARCH),AMD64)
+all:
+
+	if [ ! -d amd64 ]; then mkdir -p amd64; fi
+	$(MAKE) -C "$(OBJDIR)/amd64" -f "$(SRCDIR)/src/Makefile.unix" ARCH=AMD64 OBJDIR="$(OBJDIR)/amd64" SRCDIR="$(SRCDIR)/src" all
+
+	if [ ! -d i386 ]; then mkdir -p i386; fi
+	$(MAKE) -C "$(OBJDIR)/i386" -f "$(SRCDIR)/src/Makefile.unix" ARCH=I386 OBJDIR="$(OBJDIR)/i386" SRCDIR="$(SRCDIR)/src" all
+
+clean:
+
+	if [ -d amd64 ]; then \
+	  $(MAKE) -C "$(OBJDIR)/amd64" -f "$(SRCDIR)/src/Makefile.unix" ARCH=AMD64 OBJDIR="$(OBJDIR)/amd64" SRCDIR="$(SRCDIR)/src" clean; \
+	fi
+
+	if [ -d i386 ]; then \
+	  $(MAKE) -C "$(OBJDIR)" -f "$(SRCDIR)/src/Makefile.unix" ARCH=I386 OBJDIR="$(OBJDIR)" SRCDIR="$(SRCDIR)/src" clean; \
+	fi
+else
+all:
+
+	if [ ! -d i386 ]; then mkdir -p i386; fi
+	$(MAKE) -C "$(OBJDIR)/i386" -f "$(SRCDIR)/src/Makefile.unix" ARCH=I386 OBJDIR="$(OBJDIR)/i386" SRCDIR="$(SRCDIR)/src" all
+
+clean:
+
+	if [ -d i386 ]; then \
+	  $(MAKE) -C "$(OBJDIR)" -f "$(SRCDIR)/src/Makefile.unix" ARCH=I386 OBJDIR="$(OBJDIR)" SRCDIR="$(SRCDIR)/src" clean; \
+	fi
+endif

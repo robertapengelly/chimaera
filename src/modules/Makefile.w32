@@ -1,7 +1,7 @@
 #******************************************************************************
 # @file             Makefile.w32
 #******************************************************************************
-TARGETS             :=  axe pe shell
+TARGETS             :=  axe pe shell msdos armv7 zaslon ttf
 
 OBJDIR              ?=  $(CURDIR)
 SRCDIR              ?=  $(CURDIR)

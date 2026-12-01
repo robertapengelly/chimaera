@@ -1,0 +1,33 @@
+OBJDIR              ?=  $(CURDIR)
+SRCDIR              ?=  $(CURDIR)
+
+ifeq ($(ARCH),AMD64)
+all:
+
+	if not exist amd64 ( mkdir am64 )
+	$(MAKE) -C "$(OBJDIR)/amd64" -f "$(SRCDIR)/src/Makefile.w32" ARCH=AMD64 OBJDIR="$(OBJDIR)/amd64" SRCDIR="$(SRCDIR)/src" all
+
+	if not exist i386 ( mkdir i386 )
+	$(MAKE) -C "$(OBJDIR)" -f "$(SRCDIR)/src/Makefile.w32" ARCH=I386 OBJDIR="$(OBJDIR)" SRCDIR="$(SRCDIR)/src" all
+
+clean:
+
+	if exist amd64 ( \
+	  $(MAKE) -C "$(OBJDIR)" -f "$(SRCDIR)/src/Makefile.w32" ARCH=AMD64 OBJDIR="$(OBJDIR)" SRCDIR="$(SRCDIR)/src" clean \
+	)
+
+	if not exist i386 ( \
+	  $(MAKE) -C "$(OBJDIR)" -f "$(SRCDIR)/src/Makefile.w32" ARCH=I386 OBJDIR="$(OBJDIR)" SRCDIR="$(SRCDIR)/src" clean \
+	)
+else
+all:
+
+	if not exist i386 ( mkdir i386 )
+	$(MAKE) -C "$(OBJDIR)" -f "$(SRCDIR)/src/Makefile.w32" ARCH=I386 OBJDIR="$(OBJDIR)" SRCDIR="$(SRCDIR)/src" all
+
+clean:
+
+	if not exist i386 ( \
+	  $(MAKE) -C "$(OBJDIR)" -f "$(SRCDIR)/src/Makefile.w32" ARCH=I386 OBJDIR="$(OBJDIR)" SRCDIR="$(SRCDIR)/src" clean \
+	)
+endif

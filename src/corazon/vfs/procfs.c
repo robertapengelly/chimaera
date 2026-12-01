@@ -17,6 +17,7 @@
 #define     PROC_UPTIME                 1
 #define     PROC_VERSION                2
 #define     PROC_MEMINFO                3
+#define     PROC_CPUINFO                4
 
 static int (*procfs_mapper_readdir) (void *data, uint32_t index, struct dirent *de) = 0;
 
@@ -442,6 +443,8 @@ static struct fs_node *procfs_open (void *data, const char *path, size_t depth) 
         uptime = get_uptime_milliseconds ();
         sprintf (file->text, "%llu.%02llu\n", (uint64_t) (uptime / 1000), (uint64_t) ((uptime % 1000) / 10));
     
+    } else if ((uintptr_t) entry->data == PROC_CPUINFO) {
+        sprintf (file->text, "TSC MHz:\t%llu\n", tsc_mhz);
     } else if ((uintptr_t) entry->data == PROC_MEMINFO) {
     
         mmu_get_memory_info (&total, &free);
@@ -499,6 +502,7 @@ void procfs_install (void) {
     
     }
     
+    //procfs_create ("/proc/cpuinfo", PROC_CPUINFO);
     procfs_create ("/proc/meminfo", PROC_MEMINFO);
     procfs_create ("/proc/uptime", PROC_UPTIME);
     //procfs_create ("/proc/version", PROC_VERSION);

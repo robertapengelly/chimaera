@@ -60,10 +60,12 @@ typedef struct {
 typedef struct {
 
     char *buffer;
+    
     size_t length;
+    size_t capacity;
 
 } append_buffer_t;
 
-#define     ABUF_INIT                   { NULL, 0 }
+#define     ABUF_INIT                   { NULL, 0, 0 }
 
 #endif      /* _TYPES_H */

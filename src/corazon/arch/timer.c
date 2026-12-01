@@ -10,6 +10,8 @@
 #include    <stdint.h>
 
 #define     SUBSECONDS_PER_SECOND       1000000
+#define     TSC_CALIBRATION_MS          100
+#define     SCHEDULER_QUANTUM_MS        20
 
 #define     PIT_COMMAND                 0x43
 #define     PIT_CHANNEL2                0x42
@@ -17,10 +19,18 @@
 
 #define     PIT_FREQUENCY               1193182
 
+static uint16_t scheduler_interval = 1;
+static uint16_t scheduler_ticks = 0;
+
 static uint16_t systemfrequency = 0;
 static uint64_t timer_ticks = 0;
 
 static uint64_t tsc_basis_time = 0;
+static uint64_t tsc_basis_ticks = 0;
+
+static uint64_t tsc_calibration_ticks = 0;
+static uint64_t tsc_calibration_start = 0;
+
 uint64_t tsc_mhz = 0;
 
 extern uint64_t read_tsc (void);
@@ -28,7 +38,7 @@ extern int cpu_rdtsc_available (void);
 
 static void update_ticks (uint64_t ticks, uint64_t *timer_ticks, uint64_t *timer_subticks) {
 
-    *timer_subticks = ticks - tsc_basis_time;
+    *timer_subticks = ticks - tsc_basis_time + tsc_basis_ticks;
     *timer_ticks = *timer_subticks / SUBSECONDS_PER_SECOND;
     *timer_subticks = *timer_subticks % SUBSECONDS_PER_SECOND;
 
@@ -177,10 +187,61 @@ static void arch_calibrate (void) {
 
 }
 
+static void arch_calibrate_ticks (void) {
+
+    uint64_t elapsed, usec, start, end, mhz;
+    
+    if (!cpu_rdtsc_available () || tsc_mhz || !systemfrequency) {
+        return;
+    }
+    
+    if (!tsc_calibration_ticks) {
+    
+        tsc_calibration_start = read_tsc ();
+        tsc_calibration_ticks = timer_ticks;
+        
+        return;
+    
+    }
+    
+    elapsed = timer_ticks - tsc_calibration_ticks;
+    
+    if (elapsed < ((uint64_t) systemfrequency * TSC_CALIBRATION_MS + 999) / 1000) {
+        return;
+    }
+    
+    end = read_tsc ();
+    
+    start = tsc_calibration_start;
+    usec = (elapsed * SUBSECONDS_PER_SECOND) / systemfrequency;
+    
+    if (end <= start || !usec) {
+    
+        tsc_calibration_ticks = 0;
+        return;
+    
+    }
+    
+    mhz = ((end - start) + usec / 2) / usec;
+    
+    if (!mhz) {
+    
+        tsc_calibration_ticks = 0;
+        return;
+    
+    }
+    
+    tsc_basis_time = end / mhz;
+    
+    tsc_basis_ticks = (timer_ticks * SUBSECONDS_PER_SECOND) / systemfrequency;
+    tsc_mhz = mhz;
+
+}
+
 uint64_t arch_get_ticks (void) {
 
     if (cpu_rdtsc_available () && tsc_mhz) {
-        return (read_tsc () / tsc_mhz) - tsc_basis_time;
+        return (read_tsc () / tsc_mhz) - tsc_basis_time + tsc_basis_ticks;
     }
 
     return timer_ticks;
@@ -212,13 +273,25 @@ extern void schedule (struct regs *regs);
 
 static int timer_handler (struct regs *r) {
 
-    if (cpu_rdtsc_available ()) {
-        arch_update_clock ();
-    }
-    
     timer_ticks++;
     
+    if (cpu_rdtsc_available ()) {
+    
+        if (!tsc_mhz) {
+            arch_calibrate_ticks ();
+        } else {
+            arch_update_clock ();
+        }
+    
+    }
+    
+    if (++scheduler_ticks < scheduler_interval) {
+        return 0;
+    }
+    
+    scheduler_ticks = 0;
     schedule (r);
+    
     return 0;
 
 }
@@ -253,6 +326,11 @@ static void timer_set_frequency (uint16_t freq) {
 void timer_install (uint16_t sysfreq) {
 
     timer_set_frequency (sysfreq);
+    scheduler_interval = (uint16_t) (((uint32_t) systemfrequency * SCHEDULER_QUANTUM_MS + 999) / 1000);
+    
+    if (!scheduler_interval) {
+        scheduler_interval = 1;
+    }
     
     if (cpu_rdtsc_available ()) {
     

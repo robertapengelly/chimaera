@@ -1,7 +1,7 @@
 #******************************************************************************
 # @file             Makefile.unix
 #******************************************************************************
-TARGETS             :=  axe pe shell msdos armv7
+TARGETS             :=  axe pe shell msdos armv7 zaslon ttf
 
 OBJDIR              ?=  $(CURDIR)
 SRCDIR              ?=  $(CURDIR)

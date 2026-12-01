@@ -27,10 +27,29 @@ struct thread *g_current_thread = 0;
 static uint32_t process_id_generator = 0;
 static uint32_t thread_id_generator = 0;
 
+static struct thread *g_runnable_head = 0;
+static struct thread *g_runnable_tail = 0;
+static struct thread *g_sleep_head = 0;
+static struct thread *g_poll_head = 0;
+static struct thread *g_poll_tail = 0;
+
+static int g_reap_pending = 0;
+static int g_signals_pending = 0;
+
 struct ipc_request_attempt {
 
     uint32_t pid;
     struct ipc_request_attempt *next;
+
+};
+
+struct ipc_request_route {
+
+    struct thread *receiver;
+    size_t index;
+    
+    struct ipc_request_route *next;
+    struct ipc_request_route *thread_next;
 
 };
 
@@ -82,15 +101,193 @@ struct execve_data {
 static int process_exec_loader_start_buffers (const ipc_buffer_t *buffers, size_t count, uintptr_t entry_point, uint32_t exec_type, const uintptr_t *data, size_t data_count);
 static int process_create_user_task_at_buffers (const ipc_buffer_t *buffers, size_t count, uintptr_t entry_point, uint32_t exec_type, const uintptr_t *data, size_t data_count, const char *path);
 
-static struct ipc_request *ipc_requests = 0;
-static void process_reap_zombies (struct thread *current);
+#define     IPC_REQUEST_BITS            (sizeof (uint32_t) * 8)
 
+static struct ipc_request_route *ipc_request_routes[IPC_REQUEST_BITS + 1];
+static struct ipc_request *ipc_requests = 0;
+
+static void ipc_unregister_receiver (struct thread *thread);
+
+static void process_reap_zombies (struct thread *current);
 static void process_dispatch_signals (void);
+
+#define     THREAD_QUEUE_RUN            1
+#define     THREAD_QUEUE_SLEEP          2
+#define     THREAD_QUEUE_POLL           3
+
+static void scheduler_unlink (struct thread *thread) {
+
+    struct thread **head, **tail;
+    
+    if (!thread->scheduler_queue) {
+        return;
+    }
+    
+    if (thread->scheduler_queue == THREAD_QUEUE_RUN) {
+    
+        head = &g_runnable_head;
+        tail = &g_runnable_tail;
+    
+    } else if (thread->scheduler_queue == THREAD_QUEUE_SLEEP) {
+    
+        head = &g_sleep_head;
+        tail = 0;
+    
+    } else {
+    
+        head = &g_poll_head;
+        tail = &g_poll_tail;
+    
+    }
+    
+    if (thread->scheduler_previous) {
+        thread->scheduler_previous->scheduler_next = thread->scheduler_next;
+    } else {
+        *head = thread->scheduler_next;
+    }
+    
+    if (thread->scheduler_next) {
+        thread->scheduler_next->scheduler_previous = thread->scheduler_previous;
+    } else if (tail) {
+        *tail = thread->scheduler_previous;
+    }
+    
+    thread->scheduler_next = 0;
+    thread->scheduler_previous = 0;
+    thread->scheduler_queue = 0;
+
+}
+
+static void scheduler_link (struct thread *thread) {
+
+    struct thread *previous, *next;
+    struct thread **head, **tail;
+    
+    int queue;
+    
+    if (!thread->scheduler_registered || thread == g_first_thread) {
+        return;
+    }
+    
+    if (thread->state == TS_RUN) {
+    
+        queue = THREAD_QUEUE_RUN;
+        
+        head = &g_runnable_head;
+        tail = &g_runnable_tail;
+    
+    } else if (thread->state == TS_SLEEP && thread->wake) {
+    
+        queue = THREAD_QUEUE_SLEEP;
+        
+        head = &g_sleep_head;
+        tail = 0;
+    
+    } else if (thread->state == TS_SELECT || thread->state == TS_PIPE) {
+    
+        queue = THREAD_QUEUE_POLL;
+        
+        head = &g_poll_head;
+        tail = &g_poll_tail;
+    
+    } else {
+        return;
+    }
+    
+    previous = 0;
+    next = 0;
+    
+    if (queue == THREAD_QUEUE_SLEEP) {
+    
+        for (next = *head; next && next->wake <= thread->wake; next = next->scheduler_next) {
+            previous = next;
+        }
+    
+    } else if (tail) {
+        previous = *tail;
+    }
+    
+    thread->scheduler_previous = previous;
+    thread->scheduler_next = next;
+    thread->scheduler_queue = queue;
+    
+    if (previous) {
+        previous->scheduler_next = thread;
+    } else {
+        *head = thread;
+    }
+    
+    if (next) {
+        next->scheduler_previous = thread;
+    } else if (tail) {
+        *tail = thread;
+    }
+
+}
+
+void thread_set_state (struct thread *thread, enum thread_state state) {
+
+    uintptr_t flags;
+    
+    if (!thread) {
+        return;
+    }
+    
+#if     defined (__AMD64__)
+    __asm__ __volatile__ ("pushfq");
+#else
+    __asm__ __volatile__ ("pushfd");
+#endif
+    
+    __asm__ __volatile__ ("pop %0" : "=r" (flags) : : "memory");
+    __asm__ __volatile__ ("cli");
+    
+    if (thread->state != state || (thread->scheduler_registered && thread != g_first_thread && !thread->scheduler_queue &&
+        (state == TS_RUN || (state == TS_SLEEP && thread->wake) || state == TS_SELECT || state == TS_PIPE))) {
+    
+        scheduler_unlink (thread);
+        thread->state = state;
+        
+        scheduler_link (thread);
+    
+    }
+    
+    if (state == TS_DEAD) {
+        g_reap_pending = 1;
+    }
+    
+    __asm__ __volatile__ ("push %0" : : "r" (flags) : "memory");
+    
+#if     defined (__AMD64__)
+    __asm__ __volatile__ ("popfq");
+#else
+    __asm__ __volatile__ ("popfd");
+#endif
+
+}
+
+void thread_set_pending_signal (struct thread *thread, uint32_t signal) {
+
+    if (!thread) {
+        return;
+    }
+    
+    thread->pending_signal = signal;
+    g_signals_pending = 1;
+
+}
 
 static void thread_resume (struct thread *thread) {
 
-    thread->state = TS_RUN;
+    thread_set_state (thread, TS_RUN);
     thread->state_private_data = 0;
+
+}
+
+static void scheduler_register (struct thread *thread) {
+
+    thread->scheduler_registered = 1;
+    thread_set_state (thread, thread->state);
 
 }
 
@@ -108,75 +305,44 @@ static void thread_update_usage_metrics (void) {
 
 extern void kselect_update (struct thread *thread);
 
-static void thread_update_state (struct thread *thread) {
+static void scheduler_update_waiting (struct thread *current) {
 
-    kselect_update (thread);
-    kpipe_update (thread);
+    struct thread *thread, *next;
+    uint64_t now = get_uptime_milliseconds ();
     
-    if (thread->pending_signal == SIGPIPE) {
-        process_dispatch_signals ();
+    while ((thread = g_sleep_head) && thread->wake <= now) {
+    
+        thread->wake = 0;
+        thread_resume (thread);
+    
+    }
+    
+    for (thread = g_poll_head; thread; thread = next) {
+    
+        next = thread->scheduler_next;
+        
+        if (thread != current) {
+        
+            kselect_update (thread);
+            kpipe_update (thread);
+        
+        }
+
     }
 
 }
 
 static struct thread *look_threads (struct thread *current) {
 
-    struct thread *t = current->next;
-
-    while (t) {
-
-        thread_update_state (t);
-
-        if (t->state == TS_RUN) {
-            return t;
-        }
-        
-        if (t->state == TS_SLEEP && t->wake > 0) {
-        
-            if (t->wake <= get_uptime_milliseconds ()) {
-            
-                t->state = TS_RUN;
-                t->wake = 0;
-                
-                return t;
-            
-            }
-        
-        }
-
-        t = t->next;
-
-    }
-
-    t = g_first_thread;
-
-    while (t != current) {
-
-        thread_update_state (t);
-
-        if (t->state == TS_RUN) {
-            return t;
-        }
-        
-        if (t->state == TS_SLEEP && t->wake > 0) {
-        
-            if (t->wake <= get_uptime_milliseconds ()) {
-            
-                t->state = TS_RUN;
-                t->wake = 0;
-                
-                return t;
-            
-            }
-        
-        }
-        
-        t = t->next;
+    if (current && current->scheduler_queue == THREAD_QUEUE_RUN) {
+    
+        scheduler_unlink (current);
+        scheduler_link (current);
     
     }
     
-    if (current->state == TS_RUN) {
-        return current;
+    if (g_runnable_head) {
+        return g_runnable_head;
     }
     
     return g_first_thread;
@@ -458,6 +624,7 @@ static void start_context (struct thread *thread) {
     g_current_thread = thread;
     
     //g_system_context_switch_count++;
+    thread->context_start_time = get_uptime_milliseconds ();
     thread->context_switch_count++;
     
     if (thread->regs.cs != 0x08) {
@@ -465,8 +632,6 @@ static void start_context (struct thread *thread) {
     } else {
         thread_switch_to (thread, 0);
     }
-    
-    thread->context_start_time = get_uptime_milliseconds ();
 
 }
 
@@ -737,6 +902,8 @@ void tasking_initialize (void) {
     
     g_first_thread = thread;
     g_current_thread = thread;
+    
+    //scheduler_register (thread);
 
 }
 
@@ -821,6 +988,7 @@ struct thread *thread_create_kthread (void (*func) (void)) {
     while (p->next) { p = p->next; }
     p->next = thread;
     
+    scheduler_register (thread);
     return thread;
 
 }
@@ -854,6 +1022,9 @@ int thread_destroy_kthread (struct thread *thread) {
     }
     
     previous->next = thread->next;
+    scheduler_unlink (thread);
+    
+    ipc_unregister_receiver (thread);
     
     kfree ((void *) thread->kstack.stack_start);
     kfree (thread);
@@ -878,33 +1049,41 @@ void schedule (struct regs *regs) {
     
     if (current) {
     
-        process_reap_zombies (current);
+        if (g_reap_pending) {
         
-        if (current->state == TS_SLEEP && current->wake > 0 && current->wake <= get_uptime_milliseconds ()) {
+            g_reap_pending = 0;
+            process_reap_zombies (current);
         
-            current->state = TS_RUN;
-            current->wake = 0;
-        
-        }
-        
-        if (!current->next && current == g_first_thread) {
-            return;
         }
         
         if (current->state == TS_UNINTERRUPTIBLE) {
+        
+            if (regs->int_no == 32) {
+                irq_ack ();
+            }
+            
             return;
+        
         }
         
         end_context (regs, current);
+        scheduler_update_waiting (current);
         
         if ((current->regs.cs & 3) == 3 || current == g_first_thread) {
-            process_dispatch_signals ();
+        
+            if (g_signals_pending) {
+                process_dispatch_signals ();
+            }
+        
         }
         
         ready_thread = look_threads (current);
     
     } else {
+    
+        scheduler_update_waiting (0);
         ready_thread = look_threads (g_first_thread);
+    
     }
     
     if (ready_thread != g_first_thread) {
@@ -915,6 +1094,10 @@ void schedule (struct regs *regs) {
     
     if (regs->int_no == 32) {
         irq_ack ();
+    }
+    
+    if (ready_thread == current) {
+        return;
     }
     
     start_context (ready_thread);
@@ -938,6 +1121,137 @@ static struct thread *ipc_find_thread (uint32_t pid) {
 
 }
 
+static int ipc_register_route (struct thread *thread, size_t index) {
+
+    struct ipc_request_route *route, *tail;
+    
+    for (route = thread->ipc_routes; route; route = route->thread_next) {
+    
+        if (route->index == index) {
+            return 0;
+        }
+    
+    }
+    
+    if (!(route = kmalloc (sizeof (*route)))) {
+        return -ENOMEM;
+    }
+    
+    route->receiver = thread;
+    route->index = index;
+    route->next = 0;
+    
+    route->thread_next = thread->ipc_routes;
+    thread->ipc_routes = route;
+    
+    if (!ipc_request_routes[index]) {
+        ipc_request_routes[index] = route;
+    } else {
+    
+        tail = ipc_request_routes[index];
+        
+        while (tail->next) {
+            tail = tail->next;
+        }
+        
+        tail->next = route;
+    
+    }
+    
+    return 0;
+
+}
+
+static int ipc_register_receiver (struct thread *thread, uint32_t type) {
+
+    size_t index;
+    int result;
+    
+    if (!type) {
+        return ipc_register_route (thread, IPC_REQUEST_BITS);
+    }
+    
+    for (index = 0; type; index++, type >>= 1) {
+    
+        if (!(type & 1U)) {
+            continue;
+        }
+        
+        if ((result = ipc_register_route (thread, index))) {
+            return result;
+        }
+    
+    }
+    
+    return 0;
+
+}
+
+static struct thread *ipc_next_route (struct ipc_request_route *route, struct thread *previous, struct thread *receiver) {
+
+    for (; route; route = route->next) {
+    
+        if ((previous && route->receiver->threadId <= previous->threadId) || (receiver && route->receiver->threadId >= receiver->threadId)) {
+            continue;
+        }
+        
+        receiver = route->receiver;
+    
+    }
+    
+    return receiver;
+
+}
+
+static struct thread *ipc_next_receiver (struct ipc_request *request, struct thread *previous) {
+
+    struct thread *receiver = 0;
+    
+    uint32_t type = request->message.type;
+    size_t index;
+    
+    for (index = 0; type; index++, type >>= 1) {
+    
+        if (type & 1U) {
+            receiver = ipc_next_route (ipc_request_routes[index], previous, receiver);
+        }
+    
+    }
+    
+    return ipc_next_route (ipc_request_routes[IPC_REQUEST_BITS], previous, receiver);
+
+}
+
+static void ipc_unregister_receiver (struct thread *thread) {
+
+    struct ipc_request_route *route, *next;
+    struct ipc_request_route **link;
+    
+    route = thread->ipc_routes;
+    
+    while (route) {
+    
+        link = &ipc_request_routes[route->index];
+        
+        while (*link && *link != route) {
+            link = &(*link)->next;
+        }
+        
+        if (*link) {
+            *link = route->next;
+        }
+        
+        next = route->thread_next;
+        kfree (route);
+        
+        route = next;
+    
+    }
+    
+    thread->ipc_routes = 0;
+
+}
+
 static void ipc_set_result (struct regs *regs, intptr_t result) {
 
     if (!regs) {
@@ -952,8 +1266,232 @@ static void ipc_set_result (struct regs *regs, intptr_t result) {
 
 }
 
+typedef struct {
+    uint32_t data, size, address;
+} ipc_buffer32_t;
+
+typedef struct {
+
+    uint32_t source, type;
+    uint32_t data, data_capacity, data_count;
+    uint32_t buffers, buffers_capacity, buffers_count;
+    uint32_t buffer, buffer_size, size;
+
+} ipc_message32_t;
+
+static int ipc_compat (const struct thread *thread) {
+
+#if     defined (__AMD64__)
+    return thread->user_mode && thread->regs.cs == 0x1B;
+#else
+    (void) thread;
+    return 0;
+#endif
+
+}
+
+static size_t ipc_message_size (const struct thread *thread) {
+    return ipc_compat (thread) ? sizeof (ipc_message32_t) : sizeof (ipc_message_t);
+}
+
+static size_t ipc_buffer_size (const struct thread *thread) {
+    return ipc_compat (thread) ? sizeof (ipc_buffer32_t) : sizeof (ipc_buffer_t);
+}
+
+static int ipc_user_buffer_valid (struct thread *thread, uintptr_t address, size_t size, int writable) {
+
+#if     defined (__AMD64__)
+    if (ipc_compat (thread) && (address > UINT32_MAX || (size && size - 1 > UINT32_MAX - address))) {
+        return 0;
+    }
+#endif
+    
+    return mmu_user_buffer_valid (thread->owner->pd, address, size, writable);
+
+}
+
+static int ipc_copy_user (struct thread *thread, uintptr_t address, void *buffer, size_t size, int to_user) {
+
+#if     defined (__AMD64__)
+    if (ipc_compat (thread) && (address > UINT32_MAX || (size && size - 1 > UINT32_MAX - address))) {
+        return 0;
+    }
+#endif
+
+    return mmu_copy_user (thread->owner->pd, address, buffer, size, to_user);
+
+}
+
+static int ipc_transfer_message (struct thread *thread, uintptr_t address, ipc_message_t *message, int to_user) {
+
+#if     defined (__AMD64__)
+    if (ipc_compat (thread)) {
+    
+        ipc_message32_t compat;
+        
+        if (to_user) {
+        
+            if ((uintptr_t) message->data > UINT32_MAX || message->data_capacity > UINT32_MAX || message->data_count > UINT32_MAX ||
+                (uintptr_t) message->buffers > UINT32_MAX || message->buffers_capacity > UINT32_MAX || message->buffers_count > UINT32_MAX ||
+                    (uintptr_t) message->buffer > UINT32_MAX || message->buffer_size > UINT32_MAX || message->size > UINT32_MAX) {
+                return 0;
+            }
+            
+            compat.source = message->source;
+            compat.type = message->type;
+            
+            compat.data = (uint32_t) (uintptr_t) message->data;
+            compat.data_capacity = (uint32_t) message->data_capacity;
+            compat.data_count = (uint32_t) message->data_count;
+            
+            compat.buffers = (uint32_t) (uintptr_t) message->buffers;
+            compat.buffers_capacity = (uint32_t) message->buffers_capacity;
+            compat.buffers_count = (uint32_t) message->buffers_count;
+            
+            compat.buffer = (uint32_t) (uintptr_t) message->buffer;
+            compat.buffer_size = (uint32_t) message->buffer_size;
+            compat.size = (uint32_t) message->size;
+            
+            return ipc_copy_user (thread, address, &compat, sizeof (compat), 1);
+        
+        }
+        
+        if (!ipc_copy_user (thread, address, &compat, sizeof (compat), 0)) {
+            return 0;
+        }
+        
+        message->source = compat.source;
+        message->type = compat.type;
+        
+        message->data = (uintptr_t *) (uintptr_t) compat.data;
+        message->data_capacity = compat.data_capacity;
+        message->data_count = compat.data_count;
+        
+        message->buffers = (ipc_buffer_t *) (uintptr_t) compat.buffers;
+        message->buffers_capacity = compat.buffers_capacity;
+        message->buffers_count = compat.buffers_count;
+        
+        message->buffer = (void *) (uintptr_t) compat.buffer;
+        message->buffer_size = compat.buffer_size;
+        message->size = compat.size;
+        
+        return 1;
+    
+    }
+#endif
+
+    return ipc_copy_user (thread, address, message, sizeof (*message), to_user);
+
+}
+
+static int ipc_transfer_data (struct thread *thread, uintptr_t address, uintptr_t *data, size_t count, int to_user) {
+
+#if     defined (__AMD64__)
+    if (ipc_compat (thread)) {
+    
+        uint32_t value;
+        size_t i;
+        
+        if (count > SIZE_MAX / sizeof (value) || !ipc_user_buffer_valid (thread, address, count * sizeof (value), to_user)) {
+            return 0;
+        }
+        
+        if (to_user) {
+        
+            for (i = 0; i < count; i++) {
+            
+                if (data[i] > UINT32_MAX && data[i] < (uintptr_t) (intptr_t) INT32_MIN) {
+                    return 0;
+                }
+            
+            }
+        
+        }
+        
+        for (i = 0; i < count; i++) {
+        
+            if (to_user) {
+                value = (uint32_t) data[i];
+            }
+            
+            if (!ipc_copy_user (thread, address + i * sizeof (value), &value, sizeof (value), to_user)) {
+                return 0;
+            }
+            
+            if (!to_user) {
+                data[i] = value;
+            }
+        
+        }
+        
+        return 1;
+    
+    }
+#endif
+
+    return ipc_copy_user (thread, address, data, count * sizeof (*data), to_user);
+
+}
+
+static int ipc_transfer_buffers (struct thread *thread, uintptr_t address, ipc_buffer_t *buffers, size_t count, int to_user) {
+
+#if     defined (__AMD64__)
+    if (ipc_compat (thread)) {
+    
+        ipc_buffer32_t compat;
+        size_t i;
+        
+        if (count > SIZE_MAX / sizeof (compat) || !ipc_user_buffer_valid (thread, address, count * sizeof (compat), to_user)) {
+            return 0;
+        }
+        
+        if (to_user) {
+        
+            for (i = 0; i < count; i++) {
+            
+                if ((uintptr_t) buffers[i].data > UINT32_MAX || buffers[i].size > UINT32_MAX || buffers[i].address > UINT32_MAX) {
+                    return 0;
+                }
+            
+            }
+        
+        }
+        
+        for (i = 0; i < count; i++) {
+        
+            if (to_user) {
+            
+                compat.data = (uint32_t) (uintptr_t) buffers[i].data;
+                compat.size = (uint32_t) buffers[i].size;
+                compat.address = (uint32_t) buffers[i].address;
+            
+            }
+            
+            if (!ipc_copy_user (thread, address + i * sizeof (compat), &compat, sizeof (compat), to_user)) {
+                return 0;
+            }
+            
+            if (!to_user) {
+            
+                buffers[i].data = (void *) (uintptr_t) compat.data;
+                buffers[i].size = compat.size;
+                buffers[i].address = compat.address;
+            
+            }
+        
+        }
+        
+        return 1;
+    
+    }
+#endif
+
+    return ipc_copy_user (thread, address, buffers, count * sizeof (*buffers), to_user);
+
+}
+
 /* Copy a message and its variable-length data into kernel-owned memory. */
-static int ipc_copy_message (struct thread *sender, const ipc_message_t *message, ipc_message_t *copy) {
+static int ipc_copy_message (struct thread *sender, const ipc_message_t *message, ipc_message_t *copy, uint32_t *destination) {
 
     uintptr_t *data;
     size_t data_size;
@@ -968,7 +1506,7 @@ static int ipc_copy_message (struct thread *sender, const ipc_message_t *message
     
     if (sender->user_mode) {
     
-        if (!mmu_copy_user (sender->owner->pd, (uintptr_t) message, copy, sizeof (*copy), 0)) {
+        if (!ipc_transfer_message (sender, (uintptr_t) message, copy, 0)) {
             return -EFAULT;
         }
     
@@ -979,6 +1517,10 @@ static int ipc_copy_message (struct thread *sender, const ipc_message_t *message
     buffers = copy->buffers;
     data = copy->data;
     buffer = copy->buffer;
+    
+    if (destination) {
+        *destination = copy->source;
+    }
     
     copy->source = sender->owner->pid;
     
@@ -1006,7 +1548,7 @@ static int ipc_copy_message (struct thread *sender, const ipc_message_t *message
         
         if (sender->user_mode) {
         
-            if (!mmu_copy_user (sender->owner->pd, (uintptr_t) data, copy->data, data_size, 0)) {
+            if (!ipc_transfer_data (sender, (uintptr_t) data, copy->data, copy->data_count, 0)) {
                 
                 error = -EFAULT;
                 goto failed;
@@ -1024,6 +1566,13 @@ static int ipc_copy_message (struct thread *sender, const ipc_message_t *message
         if (!buffers || copy->buffers_count > (size_t) -1 / sizeof (*buffers)) {
         
             error = -EINVAL;
+            goto failed;
+        
+        }
+        
+        if (sender->user_mode && !ipc_user_buffer_valid (sender, (uintptr_t) buffers, copy->buffers_count * ipc_buffer_size (sender), 0)) {
+        
+            error = -EFAULT;
             goto failed;
         
         }
@@ -1048,7 +1597,7 @@ static int ipc_copy_message (struct thread *sender, const ipc_message_t *message
             
             if (sender->user_mode) {
             
-                if (!mmu_copy_user (sender->owner->pd, (uintptr_t) (buffers + i), &descriptor, sizeof (descriptor), 0)) {
+                if (!ipc_transfer_buffers (sender, (uintptr_t) buffers + i * ipc_buffer_size (sender), &descriptor, 1, 0)) {
                         
                     error = -EFAULT;
                     goto failed;
@@ -1081,7 +1630,7 @@ static int ipc_copy_message (struct thread *sender, const ipc_message_t *message
             
             if (sender->user_mode) {
             
-                if (!mmu_copy_user (sender->owner->pd, (uintptr_t) source, copy->buffers[i].data, size, 0)) {
+                if (!ipc_copy_user (sender, (uintptr_t) source, copy->buffers[i].data, size, 0)) {
                         
                     error = -EFAULT;
                     goto failed;
@@ -1114,8 +1663,11 @@ static int ipc_copy_message (struct thread *sender, const ipc_message_t *message
         
         if (sender->user_mode) {
         
-            if (!mmu_copy_user (sender->owner->pd, (uintptr_t) buffer, copy->buffer, copy->size, 0)) {
+            if (!ipc_copy_user (sender, (uintptr_t) buffer, copy->buffer, copy->size, 0)) {
+            
+                error = -EFAULT;
                 goto failed;
+            
             }
         
         } else {
@@ -1164,7 +1716,7 @@ static int ipc_deliver (struct thread *receiver, uintptr_t address, const ipc_me
     
     if (receiver->user_mode) {
     
-        if (!mmu_copy_user (receiver->owner->pd, address, &target, sizeof (target), 0)) {
+        if (!ipc_transfer_message (receiver, address, &target, 0)) {
             return 0;
         }
     
@@ -1191,7 +1743,7 @@ static int ipc_deliver (struct thread *receiver, uintptr_t address, const ipc_me
         
         if (receiver->user_mode) {
         
-            if (!mmu_copy_user (receiver->owner->pd, (uintptr_t) target.data, message->data, data_size, 1)) {
+            if (!ipc_transfer_data (receiver, (uintptr_t) target.data, message->data, message->data_count, 1)) {
                 return 0;
             }
         
@@ -1205,7 +1757,7 @@ static int ipc_deliver (struct thread *receiver, uintptr_t address, const ipc_me
     
         if (receiver->user_mode) {
         
-            if (!mmu_copy_user (receiver->owner->pd, (uintptr_t) target.buffer, message->buffer, message->size, 1)) {
+            if (!ipc_copy_user (receiver, (uintptr_t) target.buffer, message->buffer, message->size, 1)) {
                 return 0;
             }
         
@@ -1236,7 +1788,7 @@ static int ipc_deliver (struct thread *receiver, uintptr_t address, const ipc_me
         
         if (receiver->user_mode) {
         
-            if (!mmu_copy_user (receiver->owner->pd, (uintptr_t) target.buffers, buffers, bytes, 0)) {
+            if (!ipc_transfer_buffers (receiver, (uintptr_t) target.buffers, buffers, message->buffers_count, 0)) {
             
                 kfree (buffers);
                 return 0;
@@ -1258,7 +1810,7 @@ static int ipc_deliver (struct thread *receiver, uintptr_t address, const ipc_me
             
             if (receiver->user_mode) {
             
-                if (!mmu_copy_user (receiver->owner->pd, (uintptr_t) buffers[i].data, message->buffers[i].data, message->buffers[i].size, 1)) {
+                if (!ipc_copy_user (receiver, (uintptr_t) buffers[i].data, message->buffers[i].data, message->buffers[i].size, 1)) {
                 
                     kfree (buffers);
                     return 0;
@@ -1276,7 +1828,7 @@ static int ipc_deliver (struct thread *receiver, uintptr_t address, const ipc_me
         
         if (receiver->user_mode) {
         
-            if (!mmu_copy_user (receiver->owner->pd, (uintptr_t) target.buffers, buffers, bytes, 1)) {
+            if (!ipc_transfer_buffers (receiver, (uintptr_t) target.buffers, buffers, message->buffers_count, 1)) {
             
                 kfree (buffers);
                 return 0;
@@ -1303,7 +1855,7 @@ static int ipc_deliver (struct thread *receiver, uintptr_t address, const ipc_me
     copy.buffer_size = target.buffer_size;
     
     if (receiver->user_mode) {
-        return mmu_copy_user (receiver->owner->pd, address, &copy, sizeof (copy), 1);
+        return ipc_transfer_message (receiver, address, &copy, 1);
     }
     
     memcpy ((void *) address, &copy, sizeof (copy));
@@ -1350,19 +1902,24 @@ static void ipc_discard_message (ipc_message_t *message) {
 static void ipc_dispatch_requests (void) {
 
     struct ipc_request_attempt *attempt;
-    struct ipc_request *request;
     
+    struct ipc_request *request = ipc_requests, *previous = 0, *next;
     struct thread *receiver;
     
-    for (request = ipc_requests; request; request = request->next) {
+    while (request) {
     
         if (request->handler_pid) {
-            return;
+        
+            previous = request;
+            request = request->next;
+            
+            continue;
+        
         }
         
-        for (receiver = g_first_thread; receiver; receiver = (struct thread *) receiver->next) {
+        for (receiver = ipc_next_receiver (request, 0); receiver; receiver = ipc_next_receiver (request, receiver)) {
         
-            if (!receiver->owner || !receiver->ipc_receiving || receiver->ipc_sending || receiver->ipc_receive_from != IPC_MESSAGE_ANY || (receiver->ipc_receive_type && receiver->ipc_receive_type != request->message.type)) {
+            if (!receiver->owner || !receiver->ipc_receiving || receiver->ipc_sending || receiver->ipc_sendrec || receiver->ipc_receive_from != IPC_MESSAGE_ANY || (receiver->ipc_receive_type && !(receiver->ipc_receive_type & request->message.type))) {
                 continue;
             }
             
@@ -1391,6 +1948,7 @@ static void ipc_dispatch_requests (void) {
             
             attempt->pid = receiver->owner->pid;
             attempt->next = request->attempts;
+            
             request->attempts = attempt;
             request->handler_pid = receiver->owner->pid;
             
@@ -1399,7 +1957,43 @@ static void ipc_dispatch_requests (void) {
             receiver->ipc_receive_type = 0;
             
             thread_resume (receiver);
+            
+            if (!request->wait_reply && !request->execve) {
+            
+                next = request->next;
+                
+                if (previous) {
+                    previous->next = next;
+                } else {
+                    ipc_requests = next;
+                }
+                
+                while (request->attempts) {
+                
+                    attempt = request->attempts;
+                    
+                    request->attempts = attempt->next;
+                    kfree (attempt);
+                
+                }
+                
+                ipc_discard_message (&request->message);
+                
+                kfree (request);
+                request = next;
+                
+                break;
+            
+            }
+            
             return;
+        
+        }
+        
+        if (!receiver) {
+        
+            previous = request;
+            request = request->next;
         
         }
     
@@ -1598,6 +2192,7 @@ static int ipc_reply_to_request (uint32_t destination, const ipc_message_t *mess
     ipc_discard_message (&request->message);
     kfree (request);
     
+    ipc_dispatch_requests ();
     return 0;
 
 }
@@ -1606,6 +2201,7 @@ static int ipc_reply_to_request (uint32_t destination, const ipc_message_t *mess
 static int ipc_queue_request (ipc_message_t *message, struct thread *sender, uintptr_t reply_address, int wait_reply, struct execve_data *execve) {
 
     struct ipc_request *request, *tail;
+    uintptr_t flags;
     
     if (!(request = kmalloc (sizeof (*request)))) {
         return -ENOMEM;
@@ -1623,6 +2219,15 @@ static int ipc_queue_request (ipc_message_t *message, struct thread *sender, uin
         dprintf ("[ipc-queue] size=%lu first=%x buffer=%p\n", (unsigned long) message->size, ((const uint8_t *) message->buffer)[0], message->buffer);
     }
     
+#if     defined (__AMD64__)
+    __asm__ __volatile__ ("pushfq");
+#else
+    __asm__ __volatile__ ("pushfd");
+#endif
+    
+    __asm__ __volatile__ ("pop %0" : "=r" (flags) : : "memory");
+    __asm__ __volatile__ ("cli" : : : "memory");
+    
     if (!ipc_requests) {
         ipc_requests = request;
     } else {
@@ -1638,6 +2243,15 @@ static int ipc_queue_request (ipc_message_t *message, struct thread *sender, uin
     }
     
     ipc_dispatch_requests ();
+    
+    __asm__ __volatile__ ("push %0" : : "r" (flags) : "memory");
+    
+#if     defined (__AMD64__)
+    __asm__ __volatile__ ("popfq" : : : "memory");
+#else
+    __asm__ __volatile__ ("popfd" : : : "memory");
+#endif
+    
     return 0;
 
 }
@@ -1831,11 +2445,10 @@ int process_execve (const char *path, char *const argv[], char *const envp[], st
     
     }
     
-    sender->state = TS_WAITIO;
-    
+    thread_set_state (sender, TS_WAITIO);
     ipc_set_result (regs, 0);
-    schedule (regs);
     
+    schedule (regs);
     return 0;
 
 failed:
@@ -1849,13 +2462,13 @@ failed:
 
 }
 
-static int ipc_send_internal (uint32_t destination, const ipc_message_t *message, struct regs *regs, int want_reply) {
+static int ipc_send_internal (uint32_t destination, const ipc_message_t *message, struct regs *regs, int want_reply, int by_type, int explicit_type) {
 
     struct thread *sender = thread_get_current ();
     struct thread *receiver, *tail;
     
     ipc_message_t copy;
-    uint32_t source;
+    uint32_t source, reply_destination = 0;
     
     int result;
     
@@ -1865,19 +2478,26 @@ static int ipc_send_internal (uint32_t destination, const ipc_message_t *message
     
     source = sender->owner->pid;
     
-    if (source == destination && destination != IPC_MESSAGE_ANY) {
+    if (!by_type && source == destination && destination != IPC_MESSAGE_ANY) {
         return -EDEADLK;
     }
     
-    if (want_reply && (!regs || (sender->user_mode && !mmu_user_buffer_valid (sender->owner->pd, (uintptr_t) message, sizeof (copy), 1)))) {
+    if (want_reply && (!regs || (sender->user_mode && !ipc_user_buffer_valid (sender, (uintptr_t) message, ipc_message_size (sender), 1)))) {
         return -EFAULT;
     }
     
-    if ((result = ipc_copy_message (sender, message, &copy))) {
+    if ((result = ipc_copy_message (sender, message, &copy, explicit_type && !want_reply ? &reply_destination : 0))) {
         return result;
     }
     
-    if (destination == IPC_MESSAGE_ANY && ((copy.type & IPC_MESSAGE_EXEC_CHIMAERA) || (copy.type & IPC_MESSAGE_EXEC_NT))) {
+    if (explicit_type && (!copy.type || (copy.type & IPC_MESSAGE_ANY))) {
+    
+        ipc_discard_message (&copy);
+        return -EINVAL;
+    
+    }
+    
+    if (by_type && ((copy.type & IPC_MESSAGE_EXEC_CHIMAERA) || (copy.type & IPC_MESSAGE_EXEC_NT))) {
     
         if (copy.type & IPC_MESSAGE_EXEC_MODULE) {
         
@@ -1915,7 +2535,18 @@ static int ipc_send_internal (uint32_t destination, const ipc_message_t *message
     
     }
     
-    if (source != destination) {
+    if (explicit_type && !want_reply) {
+    
+        result = ipc_reply_to_request (reply_destination, &copy, sender);
+        
+        if (result != -ESRCH) {
+        
+            ipc_discard_message (&copy);
+            return result;
+        
+        }
+    
+    } else if (!by_type && source != destination) {
     
         result = ipc_reply_to_request (destination, &copy, sender);
         
@@ -1928,8 +2559,7 @@ static int ipc_send_internal (uint32_t destination, const ipc_message_t *message
     
     }
     
-    /* IPC_MESSAGE_ANY sends one request to a process waiting for this message type. */
-    if (destination == IPC_MESSAGE_ANY) {
+    if (by_type) {
     
         result = ipc_queue_request (&copy, sender, (uintptr_t) message, want_reply, 0);
         
@@ -1945,13 +2575,12 @@ static int ipc_send_internal (uint32_t destination, const ipc_message_t *message
         }
         
         sender->ipc_receiving = 1;
+        sender->ipc_sendrec = 1;
         
         sender->ipc_receive_from = IPC_MESSAGE_ANY;
         sender->ipc_receive_address = (uintptr_t) message;
         
-        sender->ipc_sendrec = 1;
-        sender->state = TS_WAITIO;
-        
+        thread_set_state (sender, TS_WAITIO);
         ipc_set_result (regs, 0);
         
         schedule (regs);
@@ -1966,7 +2595,7 @@ static int ipc_send_internal (uint32_t destination, const ipc_message_t *message
     
     }
     
-    if (receiver->ipc_receiving && !receiver->ipc_sending && (receiver->ipc_receive_from == IPC_MESSAGE_ANY || receiver->ipc_receive_from == source) && (!receiver->ipc_receive_type || receiver->ipc_receive_type == copy.type)) {
+    if (receiver->ipc_receiving && !receiver->ipc_sending && (receiver->ipc_receive_from == IPC_MESSAGE_ANY || receiver->ipc_receive_from == source) && (!receiver->ipc_receive_type || (receiver->ipc_receive_type & copy.type))) {
     
         if (!ipc_deliver (receiver, receiver->ipc_receive_address, &copy)) {
         
@@ -2028,7 +2657,7 @@ static int ipc_send_internal (uint32_t destination, const ipc_message_t *message
     
     }
     
-    sender->state = TS_WAITIO;
+    thread_set_state (sender, TS_WAITIO);
     
     ipc_set_result (regs, 0);
     schedule (regs);
@@ -2374,23 +3003,29 @@ static void process_configure_nt_thread (struct thread *thread, uint32_t exec_ty
 }
 
 int ipc_send (uint32_t destination, const ipc_message_t *message, struct regs *regs) {
-    return ipc_send_internal (destination, message, regs, 0);
+    return ipc_send_internal (destination, message, regs, 0, destination == IPC_MESSAGE_ANY, 0);
 }
 
 int ipc_sendrec (uint32_t destination, ipc_message_t *message, struct regs *regs) {
-    return ipc_send_internal (destination, message, regs, 1);
+    return ipc_send_internal (destination, message, regs, 1, destination == IPC_MESSAGE_ANY, 0);
 }
 
-int ipc_receive (uint32_t source, ipc_message_t *message, struct regs *regs) {
+int ipc_send_type (const ipc_message_t *message, struct regs *regs) {
+    return ipc_send_internal (0, message, regs, 0, 1, 1);
+}
+
+int ipc_sendrec_type (ipc_message_t *message, struct regs *regs) {
+    return ipc_send_internal (0, message, regs, 1, 1, 1);
+}
+
+static int ipc_receive_internal (uint32_t source, uint32_t type, ipc_message_t *message, struct regs *regs, int by_type) {
 
     struct thread *receiver = thread_get_current ();
     struct thread *sender, *previous;
     
+    ipc_message_t requested;
     uintptr_t address = (uintptr_t) message;
     
-    ipc_message_t requested;
-    uint32_t type = 0;
-
     if (!receiver || !receiver->owner || !message || receiver->ipc_sending || receiver->ipc_receiving) {
         return -EINVAL;
     }
@@ -2401,15 +3036,15 @@ int ipc_receive (uint32_t source, ipc_message_t *message, struct regs *regs) {
     
     if (receiver->user_mode) {
     
-        if (!mmu_copy_user (receiver->owner->pd, address, &requested, sizeof (requested), 0) || !mmu_user_buffer_valid (receiver->owner->pd, address, sizeof (*message), 1)) {
+        if ((!by_type && !ipc_transfer_message (receiver, address, &requested, 0)) || !ipc_user_buffer_valid (receiver, address, ipc_message_size (receiver), 1)) {
             return -EFAULT;
         }
     
-    } else {
+    } else if (!by_type) {
         memcpy (&requested, message, sizeof (requested));
     }
     
-    if (source == IPC_MESSAGE_ANY) {
+    if (!by_type && source == IPC_MESSAGE_ANY) {
         type = requested.type;
     }
     
@@ -2418,7 +3053,7 @@ int ipc_receive (uint32_t source, ipc_message_t *message, struct regs *regs) {
     
     while (sender) {
     
-        if ((source == IPC_MESSAGE_ANY || sender->owner->pid == source) && (!type || sender->ipc_outgoing_message.type == type)) {
+        if ((source == IPC_MESSAGE_ANY || sender->owner->pid == source) && (!type || (type & sender->ipc_outgoing_message.type))) {
             break;
         }
         
@@ -2456,13 +3091,23 @@ int ipc_receive (uint32_t source, ipc_message_t *message, struct regs *regs) {
         return -EFAULT;
     }
     
+    if (source == IPC_MESSAGE_ANY) {
+    
+        int result = ipc_register_receiver (receiver, type);
+        
+        if (result) {
+            return result;
+        }
+    
+    }
+    
     receiver->ipc_receive_address = address;
     receiver->ipc_receiving = 1;
     
     receiver->ipc_receive_from = source;
     receiver->ipc_receive_type = type;
     
-    receiver->state = TS_WAITIO;
+    thread_set_state (receiver, TS_WAITIO);
     
     ipc_set_result (regs, 0);
     ipc_dispatch_requests ();
@@ -2472,6 +3117,20 @@ int ipc_receive (uint32_t source, ipc_message_t *message, struct regs *regs) {
     }
     
     return 0;
+
+}
+
+int ipc_receive (uint32_t source, ipc_message_t *message, struct regs *regs) {
+    return ipc_receive_internal (source, 0, message, regs, 0);
+}
+
+int ipc_receive_type (uint32_t type, ipc_message_t *message, struct regs *regs) {
+
+    if (!type || (type & IPC_MESSAGE_ANY)) {
+        return -EINVAL;
+    }
+    
+    return ipc_receive_internal (IPC_MESSAGE_ANY, type, message, regs, 1);
 
 }
 
@@ -2563,14 +3222,14 @@ int process_create_user_process_from_file (const char *path) {
     
     message.type = IPC_MESSAGE_LOAD;
     
-    if ((result = ipc_copy_message (sender, &message, &copy))) {
+    if ((result = ipc_copy_message (sender, &message, &copy, 0))) {
         return result;
     }
     
     reply.data = reply_data;
     reply.data_capacity = 2;
     
-    sender->state = TS_WAITIO;
+    thread_set_state (sender, TS_WAITIO);
     
     if (ipc_queue_request (&copy, sender, (uintptr_t) &reply, 1, 0)) {
     
@@ -3360,7 +4019,9 @@ static int process_create_user_task_at_buffers (const ipc_buffer_t *buffers, siz
     }
     
     dprintf ("[module-create] linked: base=%p pid=%u\n", (void *) virtual_base, (unsigned) process->pid);
+    
     p->next = thread;
+    scheduler_register (thread);
     
     return (int) process->pid;
 
@@ -3474,6 +4135,8 @@ int process_fork_from_clone (struct regs *frame, uintptr_t cloned_pd) {
     }
     
     p->next = child_thread;
+    
+    scheduler_register (child_thread);
     return (int) process->pid;
 
 }
@@ -3499,7 +4162,10 @@ static void process_reap_zombies (struct thread *current) {
         }
         
         previous->next = thread->next;
+        scheduler_unlink (thread);
+        
         pid = process->pid;
+        ipc_unregister_receiver (thread);
         
         mmu_get_memory_info (&total, &free_before);
         dprintf ("[reap] pid=%u free=%llu kB\n", (unsigned) pid, free_before);
@@ -3582,7 +4248,8 @@ int process_waitpid (int pid, uintptr_t status, int options, struct regs *regs) 
     
     current->wait_pid = pid;
     current->wait_status = status;
-    current->state = TS_WAITCHILD;
+    
+    thread_set_state (current, TS_WAITCHILD);
     
 #if     defined (__AMD64__)
     regs->rax = 0;
@@ -3617,7 +4284,7 @@ void process_interrupt_console (console_t *console) {
                 continue;
             }
             
-            child->pending_signal = SIGINT;
+            thread_set_pending_signal (child, SIGINT);
             return;
         
         }
@@ -3626,21 +4293,83 @@ void process_interrupt_console (console_t *console) {
 
 }
 
+int process_kill (int pid, int signal) {
+
+    struct thread *thread;
+    uintptr_t flags;
+    
+    int result = -ESRCH;
+    
+    if (signal < 0 || signal >= NSIG) {
+        return -EINVAL;
+    }
+    
+    if (pid <= 0 || (signal && signal != SIGINT && signal != SIGPIPE && signal != SIGTERM && signal != SIGKILL)) {
+        return -ENOSYS;
+    }
+    
+#if     defined (__AMD64__)
+    __asm__ __volatile__ ("pushfq");
+#else
+    __asm__ __volatile__ ("pushfd");
+#endif
+    
+    __asm__ __volatile__ ("pop %0" : "=r" (flags) : : "memory");
+    __asm__ __volatile__ ("cli");
+    
+    if ((thread = ipc_find_thread ((uint32_t) pid))) {
+    
+        if (!thread->user_mode) {
+            result = -EPERM;
+        } else if (!thread->owner->exiting && thread->state != TS_DEAD) {
+        
+            if (signal) {
+                thread_set_pending_signal (thread, (uint32_t) signal);
+            }
+            
+            result = 0;
+        
+        }
+    
+    }
+    
+    __asm__ __volatile__ ("push %0" : : "r" (flags) : "memory");
+    
+#if     defined (__AMD64__)
+    __asm__ __volatile__ ("popfq");
+#else
+    __asm__ __volatile__ ("popfd");
+#endif
+    
+    return result;
+
+}
+
 /* Deliver the default signal action once a thread has a saved user context. */
 static void process_dispatch_signals (void) {
 
     struct thread *thread, *parent, *child;
+    int i;
     
     struct ipc_request *request;
     struct process *process;
     
-    int i;
+    g_signals_pending = 0;
     
     for (thread = g_first_thread; thread; thread = (struct thread *) thread->next) {
     
-        if ((thread->pending_signal != SIGINT && thread->pending_signal != SIGPIPE) || !thread->user_mode || (thread->regs.cs & 3) != 3 ||
-            thread->state == TS_DEAD || !thread->owner || thread->owner->exiting) {
+        if (thread->pending_signal != SIGINT && thread->pending_signal != SIGPIPE && thread->pending_signal != SIGTERM && thread->pending_signal != SIGKILL) {
             continue;
+        }
+        
+        if (!thread->user_mode || (thread->regs.cs & 3) != 3 || thread->state == TS_DEAD || !thread->owner || thread->owner->exiting) {
+        
+            if (thread->state != TS_DEAD && thread->owner && !thread->owner->exiting) {
+                g_signals_pending = 1;
+            }
+            
+            continue;
+        
         }
         
         /* Do not discard a live request while a loader may still be using it. */
@@ -3653,13 +4382,18 @@ static void process_dispatch_signals (void) {
         }
         
         if (request) {
+        
+            g_signals_pending = 1;
             continue;
+        
         }
         
         process = thread->owner;
         process->exiting = 1;
         
+        console_release_keyboard (process);
         process->exit_status = (int) thread->pending_signal;
+        
         thread->pending_signal = 0;
         
         if (process->console && process->console->input_reader == thread) {
@@ -3682,7 +4416,8 @@ static void process_dispatch_signals (void) {
         
         }
         
-        thread->state = TS_DEAD;
+        thread_set_state (thread, TS_DEAD);
+        ipc_unregister_receiver (thread);
         
         for (parent = g_first_thread; parent; parent = (struct thread *) parent->next) {
         
@@ -3733,6 +4468,7 @@ void process_exit (int status, struct regs *regs) {
     process->exit_status = (status & 255) << 8;
     process->exiting = 1;
     
+    console_release_keyboard (process);
     dprintf ("[exit] pid=%u\n", (unsigned) process->pid);
     
     for (i = 0; i < 256; i++) {
@@ -3751,7 +4487,8 @@ void process_exit (int status, struct regs *regs) {
     
     }
     
-    current->state = TS_DEAD;
+    thread_set_state (current, TS_DEAD);
+    ipc_unregister_receiver (current);
     
     for (thread = g_first_thread; thread; thread = (struct thread *) thread->next) {
     
@@ -3789,7 +4526,7 @@ void process_exit (int status, struct regs *regs) {
 static void thread_mark_sleep (struct thread *thread, uint64_t delay) {
 
     thread->wake = get_uptime_milliseconds () + delay;
-    thread->state = TS_SLEEP;
+    thread_set_state (thread, TS_SLEEP);
     
 }
 

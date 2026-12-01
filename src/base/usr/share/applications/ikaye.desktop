@@ -1,0 +1,5 @@
+[Desktop Entry]
+Type=Application
+Name=Ikaye
+Exec=/usr/bin/ikaye
+Terminal=false

@@ -5,18 +5,14 @@
 #define     _CONSOLE_H
 
 #include    <corazon/video/cga.h>
+#include    <corazon/video/disp.h>
 #include    <corazon/video/ega.h>
-#include    <corazon/video/framebuffer.h>
+#include    <corazon/video/fb.h>
 #include    <corazon/video/textmode.h>
 
 #include    <stddef.h>
 #include    <stdint.h>
 #include    <termios.h>
-
-#define     CONSOLE_TYPE_TEXTMODE       0
-#define     CONSOLE_TYPE_CGA            1
-#define     CONSOLE_TYPE_EGA            2
-#define     CONSOLE_TYPE_FRAMEBUFFER    3
 
 #define     CONSOLE_CURSOR_HEIGHT       2
 
@@ -52,6 +48,7 @@ __attribute__ ((packed)) typedef struct console {
     int saved_reverse_video;
     int saved_cursor_enabled;
     
+    void (*fill_rect) (console_t *console, uint32_t x, uint32_t y, uint32_t rect_width, uint32_t rect_height, uint32_t colour);
     void (*move_cursor) (struct console *console, uint32_t x, uint32_t y);
     
     void (*clear) (struct console *console);
@@ -98,6 +95,11 @@ __attribute__ ((packed)) typedef struct console {
     uint8_t escape_count;
     
     void (*erase_line) (struct console *console, uint32_t row, uint32_t first, uint32_t last);
+    void (*putpixel) (struct console *console, uint32_t x, uint32_t y, uint32_t colour);
+    
+    struct fs_node *display_owner;
+    uint32_t keyboard_focus;
+    
     void (*cursor) (console_t *console, int show);
 
 } console_t;
@@ -118,6 +120,11 @@ __attribute__ ((packed)) typedef struct console_info {
     };
 
 } console_info_t;
+
+struct process;
+
+int console_input_shortcut (uint32_t key, uint32_t modifiers);
+void console_release_keyboard (struct process *process);
 
 void console_initialize (const console_info_t *info);
 void console_move_cursor (uint32_t x, uint32_t y);

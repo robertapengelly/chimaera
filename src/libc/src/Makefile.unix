@@ -18,5 +18,5 @@ all:
 clean:
 
 	if [ -d "$(OBJDIR)/$(TARGET)" ]; then \
-		$(MAKE) -C "$(OBJDIR)/$(TARGET)" -f "$(SRCDIR)/$(TARGET)/Makefile.unix" OBJDIR="$(OBJDIR)/$(TARGET)" SRCDIR="$(SRCDIR)/$(TARGET)" clean; \
+	  $(MAKE) -C "$(OBJDIR)/$(TARGET)" -f "$(SRCDIR)/$(TARGET)/Makefile.unix" OBJDIR="$(OBJDIR)/$(TARGET)" SRCDIR="$(SRCDIR)/$(TARGET)" clean; \
 	fi

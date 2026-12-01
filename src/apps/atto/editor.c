@@ -31,7 +31,7 @@ static int editor_reallocate_rows_array (void) {
     editor_row_t *new_rows = realloc (g_editor.rows, sizeof (editor_row_t) * (g_editor.numrows + 1));
     
     if (!new_rows) {
-        return 0;
+        _exit (1);
     }
     
     g_editor.rows = new_rows;
@@ -46,7 +46,7 @@ void editor_insert_row (size_t at, const char *str, size_t len) {
     }
     
     if (!editor_reallocate_rows_array ()) {
-        return;
+        _exit (1);
     }
     
     memmove (&g_editor.rows[at + 1], &g_editor.rows[at], sizeof (editor_row_t) * (g_editor.numrows - at));
@@ -458,114 +458,71 @@ static int editor_handle_escape_sequence (char seq[3]) {
 
 }
 
-static int editor_get_confirmation (void) {
+static size_t calculate_visible_line_length (size_t prompt_len, size_t length) {
 
-    char seq[3];
-    int ch;
+    size_t len = length;
     
-    while ((ch = getchar ()) != EOF) {
-    
-        if (ch == '\x18') {
-            return 1;
-        }
-        
-        if (ch == '\x1b') {
-        
-            seq[0] = getchar ();
-            seq[1] = getchar ();
-            
-            if (seq[0] == '[' && (seq[1] >= '0' && seq[1] <= '9')) {
-                seq[2] = getchar ();
-            }
-        
-        }
-        
-        break;
-    
+    if (len > (g_editor.screen_cols - prompt_len)) {
+        len = (g_editor.screen_cols - prompt_len);
     }
     
-    return 0;
+    return len;
 
 }
 
-static int editor_handle_quit_attempt (void) {
+static void editor_write_filename (const char *prompt, char *path) {
 
     append_buffer_t ab = ABUF_INIT;
     
     char status[80], buf[32];
-    int len;
-    
-    size_t i;
-    
-    if (g_editor.dirty) {
-    
-        buffer_append (&ab, "\x1b[?25l", 6);                /* Hide cursor */
-        
-        snprintf (buf, sizeof (buf), "\x1b[%zu;1H", g_editor.screen_rows);
-        buffer_append (&ab, buf, strlen (buf));
-        
-        buffer_append (&ab, "\x1b[K", 3);
-        
-        len = snprintf (status, sizeof (status), "WARNING! File has unsaved changes. Press Ctrl-X 1 more time to quit.");
-        buffer_append (&ab, status, len);
-        
-        while ((size_t) len < g_editor.screen_cols) {
-        
-            buffer_append (&ab, " ", 1);
-            len++;
-        
-        }
-        
-        if (write (STDOUT_FILENO, ab.buffer, ab.length) == -1) {
-            /* */
-        }
-        
-        buffer_free (&ab);
-        
-        if (!editor_get_confirmation ()) {
-        
-            display_refresh_screen ();
-            return 0;
-        
-        }
-    
-    }
-    
-    write (STDOUT_FILENO, "\x1b[2J", 4);
-    write (STDOUT_FILENO, "\x1b[H", 3);
-    
-    write (STDOUT_FILENO, "\x1b[?25h", 6);                /* Show cursor */
-    
-    for (i = 0; i < g_editor.numrows; i++) {
-        editor_delete_row (i);
-    }
-    
-    return 1;
-
-}
-
-static void editor_write_filename (const char *promp,  char *path) {
-
-    append_buffer_t ab = ABUF_INIT;
-    
-    char status[80], buf[32];
-    size_t len, i;
+    size_t index = 0, len, len2, i;
     
     buffer_append (&ab, "\x1b[?25l", 6);                /* Hide cursor */
     
-    snprintf (buf, sizeof (buf), "\x1b[%zu;1H", g_editor.screen_rows);
+    snprintf (buf, sizeof (buf), "\x1b[%zu;1H", g_editor.screen_rows - 1);
     buffer_append (&ab, buf, strlen (buf));
     
     buffer_append (&ab, "\x1b[K", 3);
+    buffer_append (&ab, "\x1b[7m", 4);
     
-    len = snprintf (status, sizeof (status), "%s%s", promp, path);
+    len = snprintf (status, sizeof (status), "%s", prompt);
     buffer_append (&ab, status, len);
     
-    for (i = len; i < g_editor.screen_cols; i++) {
-        buffer_append (&ab, " ", 1);
+    if ((len2 = calculate_visible_line_length (len, strlen (path))) > 0) {
+    
+        index = strlen (path) - len2;
+        buffer_append (&ab, path + index, len2);
+    
     }
     
-    snprintf (buf, sizeof (buf), "\x1b[%zu;%zuH", g_editor.screen_rows, len + 1);
+    if (len2 < (g_editor.screen_cols - len)) {
+    
+        for (i = len + len2 - 1; i < g_editor.screen_cols; i++) {
+            buffer_append (&ab, " ", 1);
+        }
+    
+    }
+    
+    buffer_append (&ab, "\x1b[m", 3);
+    buffer_append (&ab, "\x1b[K", 3);
+    
+    len = snprintf (status, sizeof (status), "\x1b[7m^C\x1b[m Cancel");
+    buffer_append (&ab, status, len);
+    
+    while ((size_t) len < g_editor.screen_cols) {
+    
+        buffer_append (&ab, " ", 1);
+        len++;
+    
+    }
+    
+    index = strlen (prompt) + len2 + 1;
+    
+    if (index > g_editor.screen_cols) {
+        index = g_editor.screen_cols;
+    }
+    
+    snprintf (buf, sizeof (buf), "\x1b[%zu;%zuH", g_editor.screen_rows - 1, index);
     buffer_append (&ab, buf, strlen (buf));
     
     buffer_append (&ab, "\x1b[?25h", 6);                /* Show cursor */
@@ -598,6 +555,13 @@ static char *editor_prompt (const char *prompt) {
         
         if ((ch = getchar ()) != EOF) {
         
+            if (ch == '\x03') {
+            
+                free (buf);
+                return 0;
+            
+            }
+            
             if (ch == 127) {
             
                 if (buf_len > 0) { buf[--buf_len] = '\0'; }
@@ -616,7 +580,14 @@ static char *editor_prompt (const char *prompt) {
             }
             
             if (ch == '\n' || ch == '\r') {
-                return buf;
+            
+                if (buf_len > 0) {
+                    return buf;
+                }
+                
+                free (buf);
+                return 0;
+            
             }
             
             if (ch == '\x1b') {
@@ -631,9 +602,6 @@ static char *editor_prompt (const char *prompt) {
                 continue;
             
             }
-            
-            free (buf);
-            return 0;
         
         }
     
@@ -690,7 +658,7 @@ static char *get_filename_for_save (void) {
 
 }
 
-static void editor_save (void) {
+static int editor_save (void) {
 
     append_buffer_t ab = ABUF_INIT;
     
@@ -701,7 +669,7 @@ static void editor_save (void) {
     ssize_t written;
     
     if (!get_filename_for_save ()) {
-        return;
+        return 0;
     }
     
     if ((fd = open (g_editor.filename, O_RDWR | O_CREAT | O_TRUNC, 0644)) < 0) {
@@ -733,7 +701,7 @@ static void editor_save (void) {
         }
         
         buffer_free (&ab);
-        return;
+        return 0;
     
     }
     
@@ -794,14 +762,109 @@ static void editor_save (void) {
         }
         
         buffer_free (&ab);
-        
         close (fd);
-        for (;;) {}
     
     }
     
     g_editor.dirty = 0;
     close (fd);
+    
+    return 1;
+
+}
+
+
+static int editor_get_confirmation (void) {
+
+    int ch;
+    
+    while ((ch = getchar ()) != EOF) {
+    
+        if (ch == '\x03') {
+            return 0;
+        }
+        
+        if (toupper (ch) == 'N' || ch == '\x0E') {
+            return 1;
+        }
+        
+        if (toupper (ch) == 'Y' || ch == '\x19') {
+            return editor_save ();
+        }
+    
+    }
+    
+    return 0;
+
+}
+
+static int editor_handle_quit_attempt (void) {
+
+    append_buffer_t ab = ABUF_INIT;
+    
+    char status[80], buf[32];
+    int len;
+    
+    size_t i;
+    
+    if (g_editor.dirty) {
+    
+        buffer_append (&ab, "\x1b[?25l", 6);                /* Hide cursor */
+        
+        snprintf (buf, sizeof (buf), "\x1b[%zu;1H", g_editor.screen_rows - 1);
+        buffer_append (&ab, buf, strlen (buf));
+        
+        buffer_append (&ab, "\x1b[K", 3);
+        buffer_append (&ab, "\x1b[7m", 4);
+        
+        len = snprintf (status, sizeof (status), "Save modified buffer? ");
+        buffer_append (&ab, status, len);
+        
+        while ((size_t) len < g_editor.screen_cols) {
+        
+            buffer_append (&ab, " ", 1);
+            len++;
+        
+        }
+        
+        buffer_append (&ab, "\x1b[m", 3);
+        buffer_append (&ab, "\x1b[K", 3);
+        
+        len = snprintf (status, sizeof (status), "\x1b[7m Y\x1b[m Yes      \x1b[7m N\x1b[m No       \x1b[7m^C\x1b[m = Cancel");
+        buffer_append (&ab, status, len);
+        
+        while ((size_t) len < g_editor.screen_cols) {
+        
+            buffer_append (&ab, " ", 1);
+            len++;
+        
+        }
+        
+        if (write (STDOUT_FILENO, ab.buffer, ab.length) == -1) {
+            /* */
+        }
+        
+        buffer_free (&ab);
+        
+        if (!editor_get_confirmation ()) {
+        
+            display_refresh_screen ();
+            return 0;
+        
+        }
+    
+    }
+    
+    write (STDOUT_FILENO, "\x1b[2J", 4);
+    write (STDOUT_FILENO, "\x1b[H", 3);
+    
+    write (STDOUT_FILENO, "\x1b[?25h", 6);                /* Show cursor */
+    
+    for (i = 0; i < g_editor.numrows; i++) {
+        editor_delete_row (i);
+    }
+    
+    return 1;
 
 }
 

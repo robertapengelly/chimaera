@@ -316,6 +316,20 @@ static int vbe_find_mode (vbe_info_block_t *vbe, uint16_t width, uint16_t height
 
 }
 
+static int bios_set_video_mode (uint8_t mode) {
+
+    REGS regs = { 0 };
+    
+    regs.w.ax = mode;
+    int386 (0x10, &regs, &regs);
+    
+    regs.w.ax = 0x0F00;
+    int386 (0x10, &regs, &regs);
+    
+    return (regs.b.al & 0x7F) == mode;
+
+}
+
 int framebuffer_initialize_vbe (void) {
 
     static vbe_info_block_t vbe = { 0 };
@@ -860,59 +874,52 @@ void boot (struct menu_entry *me) {
     
         REGS r = { 0 };
             
-        /* Test explicitly if an EGA or VGA subsystem actually exists */
-        r.b.ah = 0x12;
-        r.b.bl = 0x10;      /* Request EGA/VGA info */
+        uint8_t mode = 0;
+        int vga, ega, ega_128k;
+        
+        r.w.ax = 0x1A00;
+        int386 (0x10, &r, &r);
+        
+        vga = r.b.al == 0x1A && (r.b.bl == 0x07 || r.b.bl == 0x08);
+        
+        r.w.ax = 0x1200;
+        r.b.bl = 0x10;
         
         int386 (0x10, &r, &r);
         
-        /* If BL is still 0x10, the BIOS/Hardware does NOT support EGA/VGA */
-        if (r.b.bl != 0x10) {
-            
-            /* Hard EGA/VGA present! Safe to try Mode 0x0E */
-            r.w.ax = 0x000E;
-            int386 (0x10, &r, &r);
-            
-            r.b.ah = 0x0F;
-            int386 (0x10, &r, &r);
-            
-            if ((r.b.al & 0x7F) == 0x0E) {
-            
-                boot_info.console.type = CONSOLE_TYPE_EGA;
-                boot_info.console.ega.address = 0xA0000;
-                boot_info.console.ega.width   = 640;
-                boot_info.console.ega.height  = 200;
-            
-            }
+        ega = vga || r.b.bl <= 3;
+        ega_128k = vga || (r.b.bl >= 1 && r.b.bl <= 3);
+        
+        if (vga && bios_set_video_mode (0x12)) {
+            mode = 0x12;
+        } else if (ega_128k && bios_set_video_mode (0x10)) {
+            mode = 0x10;
+        } else if (ega && bios_set_video_mode (0x0E)) {
+            mode = 0x0E;
+        }
+        
+        if (mode) {
+        
+            boot_info.console.type = CONSOLE_TYPE_EGA;
+            boot_info.console.ega.address = 0xA0000;
+            boot_info.console.ega.width   = 640;
+            boot_info.console.ega.height  = mode == 0x12 ? 480 : mode == 0x10 ? 350 : 200;
+        
+        } else if (bios_set_video_mode (0x04)) {
+        
+            boot_info.console.type = CONSOLE_TYPE_CGA;
+            boot_info.console.cga.address = 0xB8000;
+            boot_info.console.cga.width   = 320;
+            boot_info.console.cga.height  = 200;
             
         } else {
         
-            /* Fallback safely because we are on a pure CGA / legacy text setup */
-            r.w.ax = 0x0004;
-            int386 (0x10, &r, &r);
+            bios_set_video_mode (0x03);
             
-            r.b.ah = 0x0F;
-            int386 (0x10, &r, &r);
-            
-            if ((r.b.al & 0x7F) == 0x04) {
-            
-                boot_info.console.type = CONSOLE_TYPE_CGA;
-                boot_info.console.cga.address = 0xB8000;
-                boot_info.console.cga.width   = 320;
-                boot_info.console.cga.height  = 200;
-            
-            } else {
-            
-                /* Force clean Text Mode 3 */
-                r.w.ax = 0x0003;
-                int386 (0x10, &r, &r);
-                
-                boot_info.console.type = CONSOLE_TYPE_TEXTMODE;
-                boot_info.console.textmode.address = 0xB8000;
-                boot_info.console.textmode.width   = get_screen_width ();
-                boot_info.console.textmode.height  = get_screen_height ();
-            
-            }
+            boot_info.console.type = CONSOLE_TYPE_TEXTMODE;
+            boot_info.console.textmode.address = 0xB8000;
+            boot_info.console.textmode.width   = get_screen_width ();
+            boot_info.console.textmode.height  = get_screen_height ();
         
         }
     

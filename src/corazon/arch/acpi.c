@@ -6477,7 +6477,7 @@ static void acpi_sci_thread (void) {
         
         if (!acpi_sci_pending) {
         
-            acpi_thread->state = TS_WAITIO;
+            thread_set_state (acpi_thread, TS_WAITIO);
             
             if (flags & 0x200) {
             
@@ -6545,7 +6545,7 @@ static int acpi_sci_handler (struct regs *r) {
         acpi_sci_set_mask (1);
         
         acpi_sci_pending = 1;
-        acpi_thread->state = TS_RUN;
+        thread_set_state (acpi_thread, TS_RUN);
     
     }
     
@@ -8210,7 +8210,7 @@ void acpi_install (void) {
         acpi_thread = thread_create_kthread (acpi_sci_thread);
         
         if (acpi_thread) {
-            acpi_thread->state = TS_WAITIO;
+            thread_set_state (acpi_thread, TS_WAITIO);
         }
     
     }

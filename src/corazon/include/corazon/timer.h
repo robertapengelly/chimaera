@@ -6,6 +6,8 @@
 
 #include    <stdint.h>
 
+extern uint64_t tsc_mhz;
+
 void timer_install (uint16_t sysfreq);
 void delay (uint32_t microsec);
 
