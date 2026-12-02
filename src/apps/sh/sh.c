@@ -163,17 +163,31 @@ int handler_cd (const char *p) {
 
     char *copy, *next, *path;
     
-    if (!p || !(copy = strdup (p))) {
+    if (!(copy = strdup (p ? p : ""))) {
         return 1;
     }
     
     next = copy;
     path = parse_word (&next);
     
-    if (!path || parse_word (&next)) {
+    if (!path && parse_word (&next)) {
     
         free (copy);
         return 1;
+    
+    }
+    
+    if (!path) {
+    
+        if (!(path = getenv ("HOME")) || !*path) {
+        
+            fprintf (stderr, "cd: HOME not set or empty\n");
+            
+            free (copy);
+            return 1;
+        
+        }
+    
     }
     
     if (chdir (path) < 0) {

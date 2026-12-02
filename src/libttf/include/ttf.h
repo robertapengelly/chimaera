@@ -7,8 +7,6 @@
 #include    <stddef.h>
 #include    <stdint.h>
 
-extern uint8_t *ttf_font_bitmap;
-
 extern size_t ttf_font_width;
 extern size_t ttf_font_height;
 extern size_t ttf_font_pitch;
@@ -25,5 +23,7 @@ void ttf_font_close (ttf_font_t *face);
 
 int ttf_font_is_monospaced (const ttf_font_t *face);
 int ttf_font_load (ttf_font_t *face, size_t width, size_t height);
+
+const uint8_t *ttf_font_get_glyph (uintptr_t ch);
 
 #endif      /* _TTF_H */

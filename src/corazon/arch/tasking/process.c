@@ -5,6 +5,7 @@
 #include    <corazon/tasking/process.h>
 #include    <corazon/utils/misc.h>
 #include    <corazon/vfs/pipe.h>
+#include    <corazon/vfs/tty.h>
 #include    <corazon/vfs/vfs.h>
 #include    <corazon/console.h>
 #include    <corazon/cpu.h>
@@ -183,7 +184,7 @@ static void scheduler_link (struct thread *thread) {
         head = &g_sleep_head;
         tail = 0;
     
-    } else if (thread->state == TS_SELECT || thread->state == TS_PIPE) {
+    } else if (thread->state == TS_SELECT || thread->state == TS_PIPE || thread->state == TS_TTY) {
     
         queue = THREAD_QUEUE_POLL;
         
@@ -243,7 +244,7 @@ void thread_set_state (struct thread *thread, enum thread_state state) {
     __asm__ __volatile__ ("cli");
     
     if (thread->state != state || (thread->scheduler_registered && thread != g_first_thread && !thread->scheduler_queue &&
-        (state == TS_RUN || (state == TS_SLEEP && thread->wake) || state == TS_SELECT || state == TS_PIPE))) {
+        (state == TS_RUN || (state == TS_SLEEP && thread->wake) || state == TS_SELECT || state == TS_PIPE || state == TS_TTY))) {
     
         scheduler_unlink (thread);
         thread->state = state;
@@ -325,6 +326,7 @@ static void scheduler_update_waiting (struct thread *current) {
         
             kselect_update (thread);
             kpipe_update (thread);
+            tty_update (thread);
         
         }
 
@@ -638,6 +640,46 @@ static void start_context (struct thread *thread) {
 struct thread *thread_get_current (void) {
     return g_current_thread;
 }
+
+#ifndef     __AMD64__
+int process_check_page_release (uintptr_t physical) {
+
+    struct thread *thread;
+    struct process *process;
+    
+    uintptr_t address;
+    
+    for (thread = g_first_thread; thread; thread = (struct thread *) thread->next) {
+    
+        process = thread->owner;
+        address = (uintptr_t) thread;
+        
+        if (physical >= address && physical - address < sizeof (*thread)) {
+        
+            dprintf ("[mmu] live thread=%p page=%p\n", (void *) thread, (void *) physical);
+            return 0;
+        
+        }
+        
+        if (!process) {
+            continue;
+        }
+        
+        address = (uintptr_t) process;
+        
+        if ((physical >= address && physical - address < sizeof (*process)) || mmu_address_space_owns_page (process->pd, physical)) {
+        
+            dprintf ("[mmu] live pid=%u owner=%p pd=%p page=%p\n", (unsigned) process->pid, (void *) process, (void *) process->pd, (void *) physical);
+            return 0;
+        
+        }
+    
+    }
+    
+    return 1;
+
+}
+#endif
 
 int process_get_fd (uint32_t pid, uint32_t index, uint32_t *fd) {
 
@@ -3999,6 +4041,7 @@ static int process_create_user_task_at_buffers (const ipc_buffer_t *buffers, siz
     }
     
     thread_resume (thread);
+    tty_set (process, process->parent->tty);
     
     /* File descriptors are inherited; they must not be reopened. */
     for (i = 0; i < 256; i++) {
@@ -4118,6 +4161,7 @@ int process_fork_from_clone (struct regs *frame, uintptr_t cloned_pd) {
     child_thread->birth_time = get_uptime_milliseconds ();
     
     thread_resume (child_thread);
+    vfs_retain (process->tty);
     
     /* File descriptors are inherited; they must not be reopened. */
     for (i = 0; i < 256; i++) {
@@ -4154,8 +4198,17 @@ static void process_reap_zombies (struct thread *current) {
         thread = (struct thread *) previous->next;
         process = thread->owner;
         
-        if (thread == current || thread->state != TS_DEAD || !process || !process->exiting || (!process->reaped && process->parent != kernel_process)) {
+        if (thread->state != TS_DEAD || !process || !process->exiting || (!process->reaped && process->parent != kernel_process)) {
         
+            previous = thread;
+            continue;
+        
+        }
+        
+        if (thread == current) {
+        
+            g_reap_pending = 1;
+            
             previous = thread;
             continue;
         
@@ -4169,6 +4222,25 @@ static void process_reap_zombies (struct thread *current) {
         
         mmu_get_memory_info (&total, &free_before);
         dprintf ("[reap] pid=%u free=%llu kB\n", (unsigned) pid, free_before);
+        
+#ifndef     __AMD64__
+        {
+        
+            struct thread *memory_thread;
+            struct process *memory_process;
+            
+            for (memory_thread = g_first_thread; memory_thread; memory_thread = (struct thread *) memory_thread->next) {
+            
+                memory_process = memory_thread->owner;
+                
+                if (memory_process && memory_process->pd && memory_process->pd != kernel_page_directory_physical) {
+                    dprintf ("[memory] pid=%u name=%s pd=%p pages=%u\n", (unsigned) memory_process->pid, memory_process->name, (void *) memory_process->pd, (unsigned) mmu_get_address_space_pages (memory_process->pd));
+                }
+            
+            }
+        
+        }
+#endif
         
         if (process->pd && process->pd != kernel_page_directory_physical) {
             mmu_destroy_address_space (process->pd);
@@ -4269,14 +4341,14 @@ void process_interrupt_console (console_t *console) {
     
     for (parent = g_first_thread; parent; parent = (struct thread *) parent->next) {
     
-        if (!parent->owner || parent->owner->console != console || parent->state != TS_WAITCHILD) {
+        if (!parent->owner || !parent->owner->tty || parent->owner->tty->data != console || parent->state != TS_WAITCHILD) {
             continue;
         }
         
         for (child = g_first_thread; child; child = (struct thread *) child->next) {
         
             if (!child->user_mode || !child->owner || child->owner->exiting || child->owner->parent != parent->owner ||
-                (parent->wait_pid > 0 && child->owner->pid != (uint32_t) parent->wait_pid)) {
+                !child->owner->tty || child->owner->tty->data != console || (parent->wait_pid > 0 && child->owner->pid != (uint32_t) parent->wait_pid)) {
                 continue;
             }
             
@@ -4286,6 +4358,31 @@ void process_interrupt_console (console_t *console) {
             
             thread_set_pending_signal (child, SIGINT);
             return;
+        
+        }
+    
+    }
+
+}
+
+void process_interrupt_tty (struct fs_node *tty) {
+
+    struct thread *parent, *child;
+    
+    for (parent = g_first_thread; parent; parent = (struct thread *) parent->next) {
+    
+        if (!parent->owner || parent->owner->tty != tty || parent->state != TS_WAITCHILD) {
+            continue;
+        }
+        
+        for (child = g_first_thread; child; child = (struct thread *) child->next) {
+        
+            if (!child->user_mode || !child->owner || child->owner->exiting || child->owner->parent != parent->owner ||
+                child->owner->tty != tty || child->state == TS_WAITCHILD) {
+                continue;
+            }
+            
+            thread_set_pending_signal (child, SIGINT);
         
         }
     
@@ -4392,8 +4489,9 @@ static void process_dispatch_signals (void) {
         process->exiting = 1;
         
         console_release_keyboard (process);
-        process->exit_status = (int) thread->pending_signal;
+        tty_set (process, 0);
         
+        process->exit_status = (int) thread->pending_signal;
         thread->pending_signal = 0;
         
         if (process->console && process->console->input_reader == thread) {
@@ -4469,6 +4567,8 @@ void process_exit (int status, struct regs *regs) {
     process->exiting = 1;
     
     console_release_keyboard (process);
+    tty_set (process, 0);
+    
     dprintf ("[exit] pid=%u\n", (unsigned) process->pid);
     
     for (i = 0; i < 256; i++) {

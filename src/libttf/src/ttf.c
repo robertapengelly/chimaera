@@ -27,8 +27,6 @@ typedef struct {
 
 } ttf_ipc_metrics_t;
 
-uint8_t *ttf_font_bitmap = 0;
-
 size_t ttf_font_width = 0;
 size_t ttf_font_height = 0;
 size_t ttf_font_pitch = 0;
@@ -78,6 +76,11 @@ typedef struct ttf_cache {
     size_t width, height, raster_width;
     uint8_t *bitmap;
     
+    size_t count;
+    uint8_t slots[128];
+    
+    uintptr_t id;
+    
     uint8_t glyphs[128];
     uint32_t advances[128];
     
@@ -87,8 +90,8 @@ typedef struct ttf_cache {
 
 static uint32_t ttf_pid = 0;
 
+static ttf_cache_t *ttf_cache = 0, *ttf_cache_current = 0;
 static ttf_font_t *ttf_fonts = 0;
-static ttf_cache_t *ttf_cache = 0;
 
 static uint32_t find_ttf (void) {
 
@@ -215,7 +218,7 @@ static int ttf_request_path (uintptr_t *data, size_t count, const char *path, tt
 
 static void ttf_activate (ttf_cache_t *cache) {
 
-    ttf_font_bitmap = cache->bitmap;
+    ttf_cache_current = cache;
     ttf_font_width = cache->raster_width;
     ttf_font_height = cache->height;
     ttf_font_pitch = cache->raster_width;
@@ -282,8 +285,6 @@ int ttf_font_load (ttf_font_t *face, size_t width, size_t height) {
     ttf_ipc_metrics_t metrics;
     ttf_cache_t *cache;
     
-    size_t bytes, raster_width;
-    
     if (!face || !width || width > 64 || height < 8 || height > 64) {
         return 1;
     }
@@ -307,40 +308,24 @@ int ttf_font_load (ttf_font_t *face, size_t width, size_t height) {
         return 1;
     }
     
-    if (!data[1] || !data[2] || data[3] != height || data[4] != data[2] ||
-        data[2] > SIZE_MAX / height || data[2] * height > SIZE_MAX / 256) {
+    if (!data[1] || !data[2] || data[3] != height || data[4] != data[2] || data[2] > SIZE_MAX / height) {
         return 1;
     }
-    
-    raster_width = (size_t) data[2];
-    bytes = raster_width * height * 256;
     
     if (!(cache = malloc (sizeof (*cache)))) {
         return 1;
     }
     
-    if (!(cache->bitmap = malloc (bytes))) {
+    cache->bitmap = 0;
+    cache->count = 0;
     
-        free (cache);
-        return 1;
+    memset (cache->slots, 0, sizeof (cache->slots));
     
-    }
-    
-    data[0] = TTF_IPC_READ;
-    
-    if (ttf_request (data, 2, cache->bitmap, bytes, 0, 1, bytes)) {
-    
-        free (cache->bitmap);
-        free (cache);
-        
-        return 1;
-    
-    }
-    
+    cache->id = data[1];
     cache->face = face;
     cache->width = width;
     cache->height = height;
-    cache->raster_width = raster_width;
+    cache->raster_width = (size_t) data[2];
     
     memcpy (cache->glyphs, metrics.glyphs, sizeof (cache->glyphs));
     memcpy (cache->advances, metrics.advances, sizeof (cache->advances));
@@ -351,6 +336,52 @@ int ttf_font_load (ttf_font_t *face, size_t width, size_t height) {
     ttf_activate (cache);
     
     return 0;
+
+}
+
+const uint8_t *ttf_font_get_glyph (uintptr_t ch) {
+
+    ttf_cache_t *cache = ttf_cache_current;
+    uintptr_t data[5];
+    
+    uint8_t *bitmap;
+    size_t bytes;
+    
+    if (!ttf_font_loaded || !cache || ch < 32 || ch >= 127 || !cache->glyphs[ch]) {
+        return 0;
+    }
+    
+    bytes = cache->raster_width * cache->height;
+    
+    if (!cache->slots[ch]) {
+    
+        if (cache->count >= SIZE_MAX / bytes || !(bitmap = malloc ((cache->count + 1) * bytes))) {
+            return 0;
+        }
+        
+        if (cache->count) {
+            memcpy (bitmap, cache->bitmap, cache->count * bytes);
+        }
+        
+        data[0] = TTF_IPC_READ;
+        data[1] = cache->id;
+        data[2] = ch;
+        
+        if (ttf_request (data, 3, bitmap + cache->count * bytes, bytes, 0, 1, bytes)) {
+        
+            free (bitmap);
+            return 0;
+        
+        }
+        
+        free (cache->bitmap);
+        cache->bitmap = bitmap;
+        
+        cache->slots[ch] = (uint8_t) ++cache->count;
+    
+    }
+    
+    return cache->bitmap + (size_t) (cache->slots[ch] - 1) * bytes;
 
 }
 
@@ -386,9 +417,9 @@ void ttf_font_close (ttf_font_t *face) {
         
         if (cache->face == face) {
         
-            if (ttf_font_bitmap == cache->bitmap) {
+            if (ttf_cache_current == cache) {
             
-                ttf_font_bitmap = 0;
+                ttf_cache_current = 0;
                 ttf_font_loaded = 0;
             
             }

@@ -1,9 +1,11 @@
 /******************************************************************************
  * @file            editpr.c
  *****************************************************************************/
+#include    <sys/select.h>
+
 #include    <ctype.h>
+#include    <errno.h>
 #include    <fcntl.h>
-#include    <stdarg.h>
 #include    <stdio.h>
 #include    <stdlib.h>
 #include    <string.h>
@@ -125,10 +127,64 @@ static void editor_insert_newline (void) {
 
 }
 
-static void editor_read_escape_sequence (char *seq) {
+static int editor_read_escape_sequence (char *seq) {
 
-    seq[0] = getchar ();
-    seq[1] = getchar ();
+    struct timeval timeout;
+    fd_set readfds;
+    
+    size_t length = 0;
+    int ch, ret;
+    
+    for (;;) {
+        
+        FD_ZERO (&readfds);
+        FD_SET (STDIN_FILENO, &readfds);
+        
+        timeout.tv_sec = 0;
+        timeout.tv_usec = 100000;
+        
+        ret = select (STDIN_FILENO + 1, &readfds, 0, 0, &timeout);
+        
+        if (ret < 0 && errno == EINTR) {
+            continue;
+        }
+        
+        if (ret <= 0 || (ch = getchar ()) == EOF) {
+            return 0;
+        }
+        
+        if (!length) {
+            
+            if (ch != '[' && ch != 'O') {
+                
+                ungetc (ch, stdin);
+                return 0;
+                
+            }
+            
+            seq[length++] = ch;
+            continue;
+            
+        }
+       
+        if (ch < 0x20 || ch > 0x7E) {
+            
+            ungetc (ch, stdin);
+            return 0;
+            
+        }
+        
+        if (length < 3) {
+            seq[length++] = ch;
+        } else {
+            length = 4;
+        }
+        
+        if (ch >= 0x40) {
+            return seq[0] == '[' && (length == 2 || (length == 3 && seq[1] >= '0' && seq[1] <= '9' && ch == '~'));
+        }
+        
+    }
 
 }
 
@@ -440,8 +496,6 @@ static int editor_handle_escape_sequence (char seq[3]) {
     
         if (seq[1] >= '0' && seq[1] <= '9') {
         
-            seq[2] = getchar ();
-            
             if (seq[2] != '~') {
                 return 0;
             }
@@ -592,13 +646,7 @@ static char *editor_prompt (const char *prompt) {
             
             if (ch == '\x1b') {
             
-                seq[0] = getchar ();
-                seq[1] = getchar ();
-                
-                if (seq[0] == '[' && (seq[1] >= '0' && seq[1] <= '9')) {
-                    seq[2] = getchar ();
-                }
-                
+                editor_read_escape_sequence (seq);
                 continue;
             
             }
@@ -901,6 +949,7 @@ void editor_run (void) {
         
             seq[0] = '[';
             seq[1] = '3';
+            seq[2] = '~';
             
             editor_handle_escape_sequence (seq);
             goto _update;
@@ -936,7 +985,9 @@ void editor_run (void) {
         
         if (ch == '\x1b') {
         
-            editor_read_escape_sequence (seq);
+            if (!editor_read_escape_sequence (seq)) {
+                continue;
+            }
             
             if ((ret = editor_handle_escape_sequence (seq)) == 1) {
                 goto _update;

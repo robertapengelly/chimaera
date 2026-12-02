@@ -73,6 +73,7 @@ int fputs (const char *s, FILE *stream);
 int fputc (int ch, FILE *stream);
 int fgetc (FILE *stream);
 
+char *fgets (char *s, int n, FILE *stream);
 int getc (FILE *stream);
 
 int putchar (int ch);

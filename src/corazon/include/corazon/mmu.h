@@ -17,6 +17,9 @@ void *mmu_allocate_dma_buffer (size_t size);
 void mmu_initialize (uint32_t high_mem);
 #else
 void mmu_initialize (uint32_t high_mem, uintptr_t reserved_end);
+
+uint32_t mmu_get_address_space_pages (uintptr_t pd);
+int mmu_address_space_owns_page (uintptr_t pd, uintptr_t physical);
 #endif
 
 uintptr_t mmu_clone_address_space (uintptr_t parent_pd);

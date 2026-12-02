@@ -607,7 +607,9 @@ static int ikaye_draw_cell (struct ikaye_grid *grid, uint32_t row, uint32_t colu
     
     if (use_ttf) {
     
-        glyph = ttf_font_bitmap + (size_t) ch * ttf_font_height * ttf_font_pitch;
+        if (!(glyph = ttf_font_get_glyph (ch))) {
+            return 1;
+        }
         
         source_width = ttf_font_advances[ch];
         source_height = ttf_font_height;

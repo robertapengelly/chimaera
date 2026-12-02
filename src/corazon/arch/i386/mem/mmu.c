@@ -1,6 +1,7 @@
 /******************************************************************************
  * @file            mmu.c
  *****************************************************************************/
+#include    <corazon/tasking/process.h>
 #include    <corazon/utils/misc.h>
 #include    <corazon/mmu.h>
 
@@ -238,7 +239,22 @@ static int mmu_page_used (uint32_t page) {
  * @function        mmu_mark_page_unused
  *****************************************************************************/
 static void mmu_mark_page_unused (uint32_t page) {
+
+    uintptr_t caller;
+    
+    if (!process_check_page_release ((uintptr_t) page * PAGE_SIZE)) {
+    
+        __asm__ __volatile__ ("mov %0, dword ptr [ebp + 4]" : "=r" (caller));
+        dprintf ("[mmu] invalid release page=%p caller=%p\n", (void *) ((uintptr_t) page * PAGE_SIZE), (void *) caller);
+        
+        for (;;) {
+            __asm__ __volatile__ ("hlt");
+        }
+    
+    }
+    
     page_bitmap[page >> 5] &= ~(1UL << (page & 31));
+
 }
 
 /******************************************************************************
@@ -346,6 +362,51 @@ void mmu_get_memory_info (uint64_t *total, uint64_t *free) {
 
 #define     PG_ADDRESS                  0xFFFFF000UL
 #define     PG_4MB_ADDRESS              0xFFC00000UL
+
+int mmu_address_space_owns_page (uintptr_t pd, uintptr_t physical) {
+
+    uint32_t *directory = (uint32_t *) pd;
+    uint32_t *table, entry, i, j;
+    
+    if (!pd || pd == kernel_page_directory_physical) {
+        return 0;
+    }
+    
+    if (pd == physical) {
+        return 1;
+    }
+    
+    for (i = 0; i < PAGE_DIRECTORY_ENTRIES; i++) {
+    
+        entry = directory[i];
+        
+        if (!(entry & PG_PRESENT) || (entry & PG_4MB)) {
+            continue;
+        }
+        
+        if ((entry & PG_ADDRESS) == physical) {
+            return 1;
+        }
+        
+        if (!(entry & PG_USER)) {
+            continue;
+        }
+        
+        table = (uint32_t *) (uintptr_t) (entry & PG_ADDRESS);
+        
+        for (j = 0; j < PAGE_TABLE_ENTRIES; j++) {
+        
+            if ((table[j] & (PG_PRESENT | PG_USER)) == (PG_PRESENT | PG_USER) && (table[j] & PG_ADDRESS) == physical) {
+                return 1;
+            }
+        
+        }
+    
+    }
+    
+    return 0;
+
+}
 
 /******************************************************************************
  * @function        mmu_current_page_directory
@@ -581,6 +642,45 @@ void mmu_destroy_address_space (uintptr_t pd) {
     
     mmu_mark_page_unused (pd / PAGE_SIZE);
     mmu_restore_interrupts (saved_flags);
+
+}
+
+uint32_t mmu_get_address_space_pages (uintptr_t pd) {
+
+    uint32_t *directory = (uint32_t *) pd;
+    
+    uint32_t *table, entry, i, j, pages = 1;
+    uintptr_t saved_flags;
+    
+    if (!pd || pd == kernel_page_directory_physical) {
+        return 0;
+    }
+    
+    saved_flags = mmu_save_interrupts ();
+    
+    for (i = 0; i < PAGE_DIRECTORY_ENTRIES; i++) {
+    
+        entry = directory[i];
+        
+        if (!(entry & PG_PRESENT) || (entry & PG_4MB)) {
+            continue;
+        }
+        
+        pages++;
+        table = (uint32_t *) (uintptr_t) (entry & PG_ADDRESS);
+        
+        for (j = 0; j < PAGE_TABLE_ENTRIES; j++) {
+        
+            if ((table[j] & (PG_PRESENT | PG_USER)) == (PG_PRESENT | PG_USER)) {
+                pages++;
+            }
+        
+        }
+    
+    }
+    
+    mmu_restore_interrupts (saved_flags);
+    return pages;
 
 }
 

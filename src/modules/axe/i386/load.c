@@ -119,6 +119,8 @@ int load (const char *file, ipc_message_t *message) {
     
     if (read (fd, (void *) addr, file_size) != (ssize_t) file_size) {
     
+        free ((void *) addr);
+        
         close (fd);
         return 1;
     
@@ -139,6 +141,8 @@ int load (const char *file, ipc_message_t *message) {
         
         if (!(temp = malloc (size))) {
         
+            free ((void *) addr);
+            
             close (fd);
             return 1;
         
@@ -146,6 +150,7 @@ int load (const char *file, ipc_message_t *message) {
         
         if (read (fd, temp, size) < size) {
         
+            free ((void *) addr);
             free (temp);
             
             close (fd);
@@ -197,6 +202,8 @@ int load (const char *file, ipc_message_t *message) {
         
         if (!(temp = malloc (size))) {
         
+            free ((void *) addr);
+            
             close (fd);
             return 1;
         
@@ -204,6 +211,7 @@ int load (const char *file, ipc_message_t *message) {
         
         if (read (fd, temp, size) < size) {
         
+            free ((void *) addr);
             free (temp);
             
             close (fd);

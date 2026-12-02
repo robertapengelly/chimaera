@@ -149,7 +149,9 @@ extern int load (const char *file, ipc_message_t *message);
 int main (int argc, char **argv) {
 
     ipc_message_t message = { 0 };
+    
     char *path;
+    size_t i;
     
     (void) argc;
     (void) argv;
@@ -207,6 +209,10 @@ int main (int argc, char **argv) {
         message.size = 0;
         
         ipc_send_type (&message);
+        
+        for (i = 0; i < message.buffers_count; i++) {
+            free (message.buffers[i].data);
+        }
     
     }
 

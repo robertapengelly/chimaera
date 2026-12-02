@@ -210,9 +210,9 @@ int main (int argc, char **argv) {
             
             }
         
-        } else if (message.data_count == 2 && data[0] == TTF_IPC_READ && !message.size) {
+        } else if (message.data_count == 3 && data[0] == TTF_IPC_READ && !message.size) {
         
-            pixels = ttf_cache_pixels (data[1], &length);
+            pixels = ttf_cache_pixels (data[1], data[2], &length);
             
             if (pixels) {
             

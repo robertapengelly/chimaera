@@ -719,6 +719,39 @@ int fgetc (FILE *stream) {
 
 }
 
+char *fgets (char *s, int n, FILE *stream) {
+
+    int ch, i = 0;
+    
+    if (n <= 0) {
+        return NULL;
+    }
+    
+    while (i < n - 1) {
+    
+        if ((ch = fgetc (stream)) == EOF) {
+        
+            if (ferror (stream) || !i) {
+                return NULL;
+            }
+            
+            break;
+        
+        }
+        
+        s[i++] = (char) ch;
+        
+        if (ch == '\n') {
+            break;
+        }
+    
+    }
+    
+    s[i] = '\0';
+    return s;
+
+}
+
 int fputc (int ch, FILE *stream) {
 
     unsigned char c = (unsigned char) ch;

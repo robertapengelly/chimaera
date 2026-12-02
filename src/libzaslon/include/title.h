@@ -276,7 +276,9 @@ static int zaslon_render_title (uint32_t x, uint32_t y, uint32_t width, uint32_t
         
         if (use_ttf) {
         
-            glyph = ttf_font_bitmap + (size_t) ch * ttf_font_height * ttf_font_pitch;
+            if (!(glyph = ttf_font_get_glyph (ch))) {
+                return -1;
+            }
             
             source_width = ttf_font_advances[ch];
             source_height = ttf_font_height;
@@ -385,7 +387,9 @@ static int zaslon_render_title (uint32_t x, uint32_t y, uint32_t width, uint32_t
         
         if (use_ttf) {
         
-            glyph = ttf_font_bitmap + (size_t) ch * ttf_font_height * ttf_font_pitch;
+            if (!(glyph = ttf_font_get_glyph (ch))) {
+                return -1;
+            }
             
             source_width = ttf_font_advances[ch];
             source_height = ttf_font_height;

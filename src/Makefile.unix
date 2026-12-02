@@ -95,6 +95,7 @@ endif
 	utils/dosfstools/mcopy -i $@ apps/terminal/terminal ::/usr/bin/terminal
 #	utils/dosfstools/mcopy -i $@ apps/ikaye/ikaye ::/usr/bin/ikaye
 	utils/dosfstools/mcopy -i $@ apps/startx/startx ::/usr/bin/startx
+	utils/dosfstools/mcopy -i $@ apps/more/more ::/usr/bin/more
 
 	utils/dosfstools/mcopy -i $@ $(SRCDIR)/base/usr/share/applications/atto.desktop ::/usr/share/applications/atto.desktop
 #	utils/dosfstools/mcopy -i $@ $(SRCDIR)/base/usr/share/applications/ikaye.desktop ::/usr/share/applications/ikaye.desktop
@@ -126,6 +127,7 @@ endif
 #	utils/dosfstools/mcopy -i $@ $(SRCDIR)/dos/EDLIN.COM ::
 #	utils/dosfstools/mcopy -i $@ $(SRCDIR)/dos/TREE.COM ::
 #	utils/dosfstools/mcopy -i $@ $(SRCDIR)/armv7/bash ::
+#	utils/dosfstools/mcopy -i $@ $(SRCDIR)/../README.md ::
 
 ifeq ($(ARCH),AMD64)
 amd64/chimaera.vhd: all
@@ -201,6 +203,7 @@ endif
 	utils/dosfstools/mcopy -i $@ --offset 17 apps/terminal/terminal ::/usr/bin/terminal
 #	utils/dosfstools/mcopy -i $@ --offset 17 apps/ikaye/ikaye ::/usr/bin/ikaye
 	utils/dosfstools/mcopy -i $@ --offset 17 apps/startx/startx ::/usr/bin/startx
+	utils/dosfstools/mcopy -i $@ --offset 17 apps/more/more ::/usr/bin/more
 
 	utils/dosfstools/mcopy -i $@ --offset 17 $(SRCDIR)/base/usr/share/applications/atto.desktop ::/usr/share/applications/atto.desktop
 #	utils/dosfstools/mcopy -i $@ --offset 17 $(SRCDIR)/base/usr/share/applications/ikaye.desktop ::/usr/share/applications/ikaye.desktop
@@ -239,8 +242,8 @@ run-qemu: amd64/chimaera.img amd64/chimaera.vhd
 else
 run-qemu: i386/chimaera.img i386/chimaera.vhd
 
-	qemu-system-i386 -cpu 486 -drive file="i386/chimaera.img",format=raw,if=floppy,index=0 -m 16M \
+	qemu-system-i386 -cpu 486 -drive file="i386/chimaera.img",format=raw,if=floppy,index=0 -m 32M \
 	  -serial file:chimaera_img.log -name "Chimaera OS" -serial mon:stdio
-	qemu-system-i386 -cpu 486 -drive file="i386/chimaera.vhd",format=raw,if=ide,index=0 -m 16M \
+	qemu-system-i386 -cpu 486 -drive file="i386/chimaera.vhd",format=raw,if=ide,index=0 -m 32M \
 	  -serial file:chimaera_vhd.log -name "Chimaera OS" -serial mon:stdio
 endif

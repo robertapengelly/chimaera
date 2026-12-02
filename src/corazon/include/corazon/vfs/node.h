@@ -26,6 +26,7 @@
 #define     VFS_O_EXCL                  0200
 #define     VFS_O_TRUNC                 01000
 #define     VFS_O_APPEND                02000
+#define     VFS_O_NONBLOCK              04000
 
 #define     VFS_POLLIN                  1
 #define     VFS_POLLOUT                 2

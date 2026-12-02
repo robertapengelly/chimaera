@@ -56,6 +56,10 @@ static const char *procfs_state_name (enum thread_state state) {
         
             return "PIPE";
         
+        case TS_TTY:
+        
+            return "TTY";
+        
         case TS_SUSPEND:
         
             return "SUSPEND";
@@ -448,7 +452,7 @@ static struct fs_node *procfs_open (void *data, const char *path, size_t depth) 
     } else if ((uintptr_t) entry->data == PROC_MEMINFO) {
     
         mmu_get_memory_info (&total, &free);
-        sprintf (file->text, "MemTotal: %llu kB\nMemFree:  %llu kB\n", total, free);
+        sprintf (file->text, "MemTotal: %llu KB\nMemFree:  %llu KB\n", total, free);
     
     } else {
         strcpy (file->text, "Corazon\n");

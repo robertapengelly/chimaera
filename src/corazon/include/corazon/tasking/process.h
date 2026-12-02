@@ -24,7 +24,8 @@ enum thread_state {
     TS_CRITICAL,
     TS_UNINTERRUPTIBLE,
     TS_DEAD,
-    TS_PIPE
+    TS_PIPE,
+    TS_TTY
 
 };
 
@@ -62,7 +63,7 @@ struct process {
     char *brk_next_unallocated_page_begin;
     
     struct process *parent;
-    void *tty;
+    struct fs_node *tty;
     
     struct ipc_node *ipc_node;          /* IPC node of the current process */
     struct ipc_node *ipc_working;       /* Working IPC node of the current process */
@@ -221,6 +222,16 @@ struct thread {
     
     } pipe;
     
+    struct {
+    
+        struct fs_node *node;
+        int write;
+        
+        uintptr_t address;
+        size_t length;
+    
+    } tty_io;
+    
     struct Thread *next;
 
 };
@@ -233,6 +244,10 @@ struct process_info {
     enum thread_state state;
 
 };
+
+#ifndef     __AMD64__
+int process_check_page_release (uintptr_t physical);
+#endif
 
 int process_get_info (uint32_t index, struct process_info *info);
 int process_get_fd (uint32_t pid, uint32_t index, uint32_t *fd);

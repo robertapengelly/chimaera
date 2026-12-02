@@ -4,6 +4,7 @@
 #include    <corazon/hid/kbd.h>
 #include    <corazon/tasking/process.h>
 #include    <corazon/utils/misc.h>
+#include    <corazon/vfs/tty.h>
 #include    <corazon/vfs/vfs.h>
 #include    <corazon/acpi.h>
 #include    <corazon/console.h>
@@ -285,7 +286,7 @@ void kmain (struct boot_info *info) {
 #else
     physical_mem = (uint64_t) info_copy.mem_upper * 1024;
     
-    minimum_mem  =   16;
+    minimum_mem  =   15;
     minimum_mem *= 1024;
     minimum_mem *= 1024;
     
@@ -464,6 +465,8 @@ void kmain (struct boot_info *info) {
     kopen ("/dev/console", O_RDONLY);
     kopen ("/dev/console", O_RDONLY);
     kopen ("/dev/console", O_RDONLY);
+    
+    tty_install ();
     
     {
     

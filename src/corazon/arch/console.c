@@ -1401,6 +1401,7 @@ void console_input_char (char ch) {
 }
 
 #include    <corazon/vfs/node.h>
+#include    <corazon/vfs/tty.h>
 #include    <corazon/vfs/vfs.h>
 
 #include    <sys/ioctl.h>
@@ -1766,7 +1767,15 @@ static int console_ioctl (void *data, unsigned long request, void *arg) {
     console_t *console;
     uintptr_t flags;
     
-    if (!node || !(console = (console_t *) node->data) || !thread || !arg) {
+    if (!node || !(console = (console_t *) node->data) || !thread) {
+        return -EFAULT;
+    }
+    
+    if (request == TIOCSCTTY || request == TIOCNOTTY) {
+        return tty_control (node, request);
+    }
+    
+    if (!arg) {
         return -EFAULT;
     }
     

@@ -82,16 +82,13 @@ int main (int argc, char **argv) {
             
                 char *argv[2] = { "/usr/bin/startx", NULL };
                 
-                if (setenv ("PATH", "/bin:/sbin:/usr/bin", 0)) {
-                    /* Not sure if we need error handling?? */
+                if (setenv ("HOME", "/", 0) || setenv ("PATH", "/bin:/sbin:/usr/bin", 0) || setenv ("USER", "root", 0)) {
+                    // Not sure if we need error handling??
                 }
                 
                 execve (argv[0], argv, __environ);
                 
-                /* Print a message. */
                 printf ("failed to start %s\n", argv[0]);
-                
-                /* Exit with code 1. */
                 exit (1);
             
             }
@@ -106,16 +103,13 @@ int main (int argc, char **argv) {
         
             char *argv[2] = { "/bin/sh", NULL };
             
-            if (setenv ("PATH", "/bin:/sbin:/usr/bin", 0)) {
-                /* Not sure if we need error handling?? */
+            if (setenv ("HOME", "/", 0) || setenv ("PATH", "/bin:/sbin:/usr/bin", 0) || setenv ("USER", "root", 0)) {
+                // Not sure if we need error handling??
             }
             
             execve (argv[0], argv, __environ);
             
-            /* Print a message. */
             printf ("failed to start %s\n", argv[0]);
-            
-            /* Exit with code 1. */
             exit (1);
         
         }

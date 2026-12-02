@@ -503,9 +503,6 @@ static int read_key (void) {
     
     struct child_process *child;
     
-    struct menu_entry *menu = 0;
-    size_t menu_size = 0;
-    
     for (;;) {
     
         while (running_children.length) {
@@ -549,21 +546,7 @@ static int read_key (void) {
             
             }
             
-            if (running_children.length > 0) {
-            
-                child = (struct child_process *) running_children.data[running_children.length - 1];
-                
-                if (zaslon_get_app_menu (child->pid, &menu, &menu_size)) {
-                    return EOF;
-                }
-            
-            }
-            
-            ret = zaslon_child_exited ((uint32_t) pid) || draw_menus (menu, menu_size, -1) || zaslon_show_windows ();
-            free (menu);
-            
-            menu = 0;
-            menu_size = 0;
+            ret = zaslon_child_exited ((uint32_t) pid) || draw_menus (0, 0, -1) || zaslon_show_windows ();
             
             if (ret) {
                 return EOF;

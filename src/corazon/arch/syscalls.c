@@ -226,7 +226,7 @@ static int handle_syscall_compat32 (struct regs *r) {
         
             r->rax = (uint32_t) kread ((uint32_t) r->rbx, (void *) (uintptr_t) (uint32_t) r->rcx, (uint32_t) r->rdx);
             
-            if ((int32_t) r->rax == -EAGAIN && (thread_get_current ()->state == TS_WAITIO || thread_get_current ()->state == TS_PIPE)) {
+            if ((int32_t) r->rax == -EAGAIN && (thread_get_current ()->state == TS_WAITIO || thread_get_current ()->state == TS_PIPE || thread_get_current ()->state == TS_TTY)) {
             
                 r->rax = 0;
                 schedule (r);
@@ -241,7 +241,7 @@ static int handle_syscall_compat32 (struct regs *r) {
         
             r->rax = (uint32_t) kwrite ((uint32_t) r->rbx, (void *) (uintptr_t) (uint32_t) r->rcx, (uint32_t) r->rdx);
             
-            if (thread_get_current ()->state == TS_PIPE || thread_get_current ()->pending_signal == SIGPIPE) {
+            if (thread_get_current ()->state == TS_PIPE || thread_get_current ()->state == TS_TTY || thread_get_current ()->pending_signal == SIGPIPE) {
                 schedule (r);
             }
             
@@ -584,7 +584,7 @@ int handle_syscall (struct regs *r) {
         
             r->rax = kread (r->rdi, r->rsi, r->rdx);
             
-            if (r->rax == (uintptr_t) -EAGAIN && (thread_get_current ()->state == TS_WAITIO || thread_get_current ()->state == TS_PIPE)) {
+            if (r->rax == (uintptr_t) -EAGAIN && (thread_get_current ()->state == TS_WAITIO || thread_get_current ()->state == TS_PIPE || thread_get_current ()->state == TS_TTY)) {
             
                 r->rax = 0;
                 schedule (r);
@@ -599,7 +599,7 @@ int handle_syscall (struct regs *r) {
         
             r->rax = kwrite (r->rdi, r->rsi, r->rdx);
             
-            if (thread_get_current ()->state == TS_PIPE || thread_get_current ()->pending_signal == SIGPIPE) {
+            if (thread_get_current ()->state == TS_PIPE || thread_get_current ()->state == TS_TTY || thread_get_current ()->pending_signal == SIGPIPE) {
                 schedule (r);
             }
             
@@ -979,7 +979,7 @@ static int handle_syscall (struct regs *r) {
         
             r->eax = kread (r->ebx, r->ecx, r->edx);
             
-            if (r->eax == (uintptr_t) -EAGAIN && (thread_get_current ()->state == TS_WAITIO || thread_get_current ()->state == TS_PIPE)) {
+            if (r->eax == (uintptr_t) -EAGAIN && (thread_get_current ()->state == TS_WAITIO || thread_get_current ()->state == TS_PIPE || thread_get_current ()->state == TS_TTY)) {
             
                 r->eax = 0;
                 schedule (r);
@@ -994,7 +994,7 @@ static int handle_syscall (struct regs *r) {
         
             r->eax = kwrite (r->ebx, r->ecx, r->edx);
             
-            if (thread_get_current ()->state == TS_PIPE || thread_get_current ()->pending_signal == SIGPIPE) {
+            if (thread_get_current ()->state == TS_PIPE || thread_get_current ()->state == TS_TTY || thread_get_current ()->pending_signal == SIGPIPE) {
                 schedule (r);
             }
             

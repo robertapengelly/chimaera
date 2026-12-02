@@ -1,10 +1,12 @@
 /******************************************************************************
  * @file            terminal.c
  *****************************************************************************/
+#include    <sys/ioctl.h>
 #include    <sys/select.h>
 #include    <sys/wait.h>
 
 #include    <errno.h>
+#include    <fcntl.h>
 #include    <stdint.h>
 #include    <stdio.h>
 #include    <stdlib.h>
@@ -200,7 +202,12 @@ static void grid_newline (struct terminal_grid *grid) {
         grid->y++;
     } else {
     
-        memmove (grid->cells, grid->cells + grid->columns, (size_t) (grid->rows - 1) * grid->columns * sizeof (*grid->cells));
+        size_t count = (size_t) (grid->rows - 1) * grid->columns, i;
+        
+        for (i = 0; i < count; i++) {
+            grid->cells[i] = grid->cells[i + grid->columns];
+        }
+        
         grid_erase (grid, grid->rows - 1, 0, grid->columns - 1);
     
     }
@@ -607,7 +614,9 @@ static int terminal_draw_cell (struct terminal_grid *grid, uint32_t row, uint32_
     
     if (use_ttf) {
     
-        glyph = ttf_font_bitmap + (size_t) ch * ttf_font_height * ttf_font_pitch;
+        if (!(glyph = ttf_font_get_glyph (ch))) {
+            return 1;
+        }
         
         source_width = ttf_font_advances[ch];
         source_height = ttf_font_height;
@@ -707,7 +716,7 @@ static int terminal_render (struct terminal_grid *grid) {
 
 }
 
-static int terminal_loop (int input, int output, int keyboard_fd, struct terminal_grid *grid) {
+static int terminal_loop (int master, int keyboard_fd, struct terminal_grid *grid) {
 
     static char buffer[4096];
     
@@ -726,7 +735,7 @@ static int terminal_loop (int input, int output, int keyboard_fd, struct termina
             break;
         }
         
-        nfds = input > output ? input + 1 : output + 1;
+        nfds = master + 1;
         
         if (keyboard_fd >= nfds) {
             nfds = keyboard_fd + 1;
@@ -735,16 +744,12 @@ static int terminal_loop (int input, int output, int keyboard_fd, struct termina
         FD_ZERO (&readfds);
         FD_ZERO (&writefds);
         
-        FD_SET (output, &readfds);
+        FD_SET (master, &readfds);
         
-        if (input >= 0) {
-        
-            if (queued) {
-                FD_SET (input, &writefds);
-            } else {
-                FD_SET (keyboard_fd, &readfds);
-            }
-        
+        if (queued) {
+            FD_SET (master, &writefds);
+        } else {
+            FD_SET (keyboard_fd, &readfds);
         }
         
         timeout.tv_sec = 0;
@@ -761,11 +766,11 @@ static int terminal_loop (int input, int output, int keyboard_fd, struct termina
             continue;
         }
         
-        if (FD_ISSET (output, &readfds)) {
+        if (FD_ISSET (master, &readfds)) {
         
-            if ((count = read (output, buffer, sizeof (buffer))) <= 0) {
+            if ((count = read (master, buffer, sizeof (buffer))) <= 0) {
             
-                if (count < 0 && errno == EINTR) {
+                if (count < 0 && (errno == EINTR || errno == EAGAIN)) {
                     continue;
                 }
                 
@@ -784,28 +789,29 @@ static int terminal_loop (int input, int output, int keyboard_fd, struct termina
         
         }
         
-        if (input >= 0 && queued && FD_ISSET (input, &writefds)) {
+        if (queued && FD_ISSET (master, &writefds)) {
         
-            if (write (input, &pending, 1) != 1) {
+            if ((count = write (master, &pending, 1)) < 0 && (errno == EINTR || errno == EAGAIN)) {
+                continue;
+            }
+            
+            if (count != 1) {
                 break;
             }
             
             queued = 0;
         
-        } else if (input >= 0 && !queued && FD_ISSET (keyboard_fd, &readfds)) {
+        } else if (!queued && FD_ISSET (keyboard_fd, &readfds)) {
         
             if ((count = read (keyboard_fd, &pending, 1)) < 0 && (errno == EINTR || errno == EAGAIN)) {
                 continue;
             }
             
-            if (count <= 0 || pending == '\x04') {
-            
-                close (input);
-                input = -1;
-            
-            } else {
-                queued = 1;
+            if (count <= 0) {
+                break;
             }
+            
+            queued = 1;
         
         }
     
@@ -815,9 +821,7 @@ static int terminal_loop (int input, int output, int keyboard_fd, struct termina
     
 finish:
     
-    if (input >= 0) { close (input); }
-    close (output);
-    
+    close (master);
     return ret;
 
 }
@@ -835,7 +839,9 @@ static struct menu_entry app_menu[] = {
 int main (int argc, char **argv) {
 
     char line_width[16], line_height[16], **args;
-    int input[2], output[2], status, ret = 1, keyboard_fd = -1;
+    
+    struct winsize ws;
+    int master, slave, status, ret = 1, keyboard_fd = -1;
     
     struct terminal_grid grid = { 0 };
     pid_t pid, waited;
@@ -887,14 +893,33 @@ int main (int argc, char **argv) {
     cell_width = glyph_width + spacing;
     columns = pixel_width / cell_width;
     
-    if (!columns || terminal_initialize_grid (&grid, columns, rows, pixel_width, pixel_height, cell_width, glyph_width, glyph_height) || terminal_render (&grid) || pipe (input)) {
+    if (!columns || rows > (size_t) ((unsigned short) -1) || columns > (size_t) ((unsigned short) -1) ||
+        pixel_width > (uint32_t) ((unsigned short) -1) || pixel_height > (uint32_t) ((unsigned short) -1) ||
+        terminal_initialize_grid (&grid, columns, rows, pixel_width, pixel_height, cell_width, glyph_width, glyph_height) || terminal_render (&grid)) {
         goto finish;
     }
     
-    if (pipe (output)) {
+    if ((master = open ("/dev/ptmx", O_RDWR | O_NONBLOCK)) < 0) {
+        goto finish;
+    }
     
-        close (input[0]);
-        close (input[1]);
+    if ((slave = ioctl (master, TIOCGPTPEER, O_RDWR)) < 0) {
+    
+        close (master);
+        goto finish;
+    
+    }
+    
+    ws.ws_row = (unsigned short) rows;
+    ws.ws_col = (unsigned short) columns;
+    
+    ws.ws_xpixel = (unsigned short) pixel_width;
+    ws.ws_ypixel = (unsigned short) pixel_height;
+    
+    if (ioctl (slave, TIOCSWINSZ, &ws) < 0) {
+    
+        close (slave);
+        close (master);
         
         goto finish;
     
@@ -902,16 +927,15 @@ int main (int argc, char **argv) {
     
     if ((pid = fork ()) == 0) {
     
-        close (keyboard_fd);
-        close (input[1]);
-        close (output[0]);
+        close (master);
         
-        if (dup2 (input[0], STDIN_FILENO) < 0 || dup2 (output[1], STDOUT_FILENO) < 0 || dup2 (output[1], STDERR_FILENO) < 0) {
+        if (ioctl (slave, TIOCSCTTY, 0) < 0 || dup2 (slave, STDIN_FILENO) < 0 || dup2 (slave, STDOUT_FILENO) < 0 || dup2 (slave, STDERR_FILENO) < 0) {
             _exit (1);
         }
         
-        close (input[0]);
-        close (output[1]);
+        if (slave > STDERR_FILENO) {
+            close (slave);
+        }
         
         snprintf (line_width, sizeof (line_width), "%u", columns);
         snprintf (line_height, sizeof (line_height), "%u", rows);
@@ -938,19 +962,16 @@ int main (int argc, char **argv) {
     
     }
     
-    close (input[0]);
-    close (output[1]);
+    close (slave);
     
     if (pid < 0) {
     
-        close (input[1]);
-        close (output[0]);
-        
+        close (master);
         goto finish;
     
     }
     
-    ret = terminal_loop (input[1], output[0], keyboard_fd, &grid);
+    ret = terminal_loop (master, keyboard_fd, &grid);
     
     do {
         waited = waitpid (pid, &status, 0);

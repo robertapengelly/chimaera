@@ -770,7 +770,7 @@ static struct fs_node *vfs_open_internal (const char *path, int metadata, int fl
     
     }
     
-    if (metadata && path_len > 1 && path_depth == depth && node->flags == INO_BLK) {
+    if (metadata && path_len > 1 && path_depth == depth && (node->flags == INO_BLK || node->flags == INO_CHR)) {
         vfs_retain (node);
     } else {
         node = open_fs (node, path_offset, path_depth - depth, flags, error);

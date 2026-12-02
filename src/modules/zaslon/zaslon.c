@@ -1837,11 +1837,11 @@ int main (int argc, char **argv) {
         message.buffer = reply_buffer;
         message.size = reply_size;
         
-        ipc_send_type (&message);
-        if (fd < 0) { break; }
+        if (ipc_send_type (&message) || fd < 0) { break; }
     
     }
     
     free (buffer);
+    return 0;
 
 }
