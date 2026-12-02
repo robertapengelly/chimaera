@@ -84,6 +84,7 @@ endif
 	utils/dosfstools/mcopy -i $@ apps/rmdir/rmdir ::/bin/rmdir
 	utils/dosfstools/mcopy -i $@ apps/tar/tar ::/bin/tar
 	utils/dosfstools/mcopy -i $@ apps/cp/cp ::/bin/cp
+	utils/dosfstools/mcopy -i $@ apps/mv/mv ::/bin/mv
 
 	utils/dosfstools/mmd -i $@ /usr /usr/bin /usr/share /usr/share/applications /usr/share/fonts /usr/share/icons /usr/share/fonts/truetype
 
@@ -192,6 +193,7 @@ endif
 	utils/dosfstools/mcopy -i $@ --offset 17 apps/rmdir/rmdir ::/bin/rmdir
 	utils/dosfstools/mcopy -i $@ --offset 17 apps/tar/tar ::/bin/tar
 	utils/dosfstools/mcopy -i $@ --offset 17 apps/cp/cp ::/bin/cp
+	utils/dosfstools/mcopy -i $@ --offset 17 apps/mv/mv ::/bin/mv
 
 	utils/dosfstools/mmd -i $@ --offset 17 /usr /usr/bin /usr/share /usr/share/applications /usr/share/fonts /usr/share/icons /usr/share/fonts/truetype
 

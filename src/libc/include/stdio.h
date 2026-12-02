@@ -94,11 +94,11 @@ int fclose (FILE *stream);
 
 int rename (const char *old_path, const char *new_path);
 int remove (const char *path);
-int feof (FILE *stream);
 
 void rewind (FILE *stream);
 int fseek (FILE *stream, long offset, int whence);
 
+int feof (FILE *stream);
 long ftell (FILE *stream);
 
 #endif      /* _STDIO_H */

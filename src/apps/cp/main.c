@@ -26,21 +26,21 @@ int main (int argc, char **argv) {
     
     if (strcmp (argv[1], argv[2]) == 0) {
     
-        fprintf (stderr, "cannot copy '%s' onto itself\n", argv[1]);
+        fprintf (stderr, "cp: cannot copy '%s' onto itself\n", argv[1]);
         return 1;
     
     }
     
     if (!(ifp = fopen (argv[1], "rb"))) {
     
-        fprintf (stderr, "cannot open '%s' for reading\n", argv[1]);
+        fprintf (stderr, "cp: cannot open '%s' for reading\n", argv[1]);
         return 1;
     
     }
     
     if (!(ofp = fopen (argv[2], "wb"))) {
     
-        fprintf (stderr, "cannot open '%s' for writing\n", argv[2]);
+        fprintf (stderr, "cp: cannot open '%s' for writing\n", argv[2]);
         
         fclose (ifp);
         return 1;
@@ -53,7 +53,7 @@ int main (int argc, char **argv) {
         
         if (count && fwrite (buffer, 1, count, ofp) != count) {
         
-            fprintf (stderr, "failed to write %llu bytes to '%s'\n", (unsigned long long) count, argv[2]);
+            fprintf (stderr, "cp: failed to write %llu bytes to '%s'\n", (unsigned long long) count, argv[2]);
             
             ret = 1;
             break;
@@ -62,7 +62,7 @@ int main (int argc, char **argv) {
         
         if (ferror (ifp)) {
         
-            fprintf (stderr, "failed to read from '%s'\n", argv[1]);
+            fprintf (stderr, "cp: failed to read from '%s'\n", argv[1]);
             
             ret = 1;
             break;
@@ -77,7 +77,7 @@ int main (int argc, char **argv) {
     
     if (fclose (ofp) == EOF) {
     
-        fprintf (stderr, "failed to close '%s'\n", argv[2]);
+        fprintf (stderr, "cp: failed to close '%s'\n", argv[2]);
         ret = 1;
     
     }

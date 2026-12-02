@@ -92,6 +92,7 @@ static void strip_line_endings (const char *line, ssize_t *linelen) {
  *****************************************************************************/
 int main (int argc, char **argv) {
 
+    size_t screen_cols = 80, screen_rows = 24;
     int i;
     
     (void) argc;
@@ -104,9 +105,8 @@ int main (int argc, char **argv) {
     atexit (restore_screen);
     
     initialize_terminal_input ();
-    editor_init ();
     
-    if (terminal_get_window_size (&g_editor.screen_rows, &g_editor.screen_cols) == -1) {
+    if (terminal_get_window_size (&screen_rows, &screen_cols) == -1) {
     
         const char *value;
         
@@ -118,7 +118,7 @@ int main (int argc, char **argv) {
             parsed = strtoul (value, &end, 10);
             
             if (!*end && parsed && parsed <= 65535) {
-                g_editor.screen_cols = (size_t) parsed;
+                screen_cols = (size_t) parsed;
             }
         
         }
@@ -128,7 +128,7 @@ int main (int argc, char **argv) {
             parsed = strtoul (value, &end, 10);
             
             if (!*end && parsed && parsed <= 65535) {
-                g_editor.screen_rows = (size_t) parsed;
+                screen_rows = (size_t) parsed;
             }
         
         }
@@ -167,16 +167,20 @@ int main (int argc, char **argv) {
                 }
                 
                 load_line_destroy_internal_data (load_line_internal_data);
-                
-                if (g_editor.filename) {
-                    free (g_editor.filename);
-                }
-                
                 fclose (fp);
             
             }
             
-            g_editor.filename = strdup (argv [i]);
+            if (g_editor.filename) {
+                free (g_editor.filename);
+            }
+            
+            editor_init ();
+            
+            g_editor.screen_cols = screen_cols;
+            g_editor.screen_rows = screen_rows;
+            
+            g_editor.filename = strdup (argv[i]);
             g_editor.dirty = 0;
             
             display_refresh_screen ();
@@ -187,6 +191,11 @@ int main (int argc, char **argv) {
         return 0;
     
     }
+    
+    editor_init ();
+    
+    g_editor.screen_cols = screen_cols;
+    g_editor.screen_rows = screen_rows;
     
     display_refresh_screen ();
     editor_run ();
