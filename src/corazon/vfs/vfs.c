@@ -276,9 +276,9 @@ static struct fs_node *open_fs (struct fs_node *node, const char *path, size_t d
     
     spin_lock (&tmp_refcount_lock);
     
-    if ((node->flags & INO_BLK) || (node->flags & INO_CHR)) {
+    if (node->flags == INO_BLK || node->flags == INO_CHR) {
     
-        if ((node->flags & INO_BLK) && node->check_and_mount) {
+        if (node->flags == INO_BLK && node->check_and_mount) {
         
             if ((*error = node->check_and_mount (node))) {
             
@@ -341,7 +341,7 @@ static struct fs_node *open_fs (struct fs_node *node, const char *path, size_t d
     
     }
     
-    if (depth && (node->flags != INO_DIR || !node->kopen)) {
+    if (depth && (node->flags != INO_DIR || (!node->kopen && !node->kopen_flags))) {
     
         *error = node->flags != INO_DIR ? -ENOTDIR : -ENOENT;
         
@@ -350,9 +350,15 @@ static struct fs_node *open_fs (struct fs_node *node, const char *path, size_t d
     
     }
     
-    if (node->kopen) {
+    if (node->kopen_flags || node->kopen) {
     
-        if (!(node = node->kopen (node, path, depth))) {
+        if (node->kopen_flags) {
+            node = node->kopen_flags (node, path, depth, flags, error);
+        } else {
+            node = node->kopen (node, path, depth);
+        }
+        
+        if (!node) {
         
             spin_unlock (&tmp_refcount_lock);
             return 0;
@@ -1275,7 +1281,7 @@ int vfs_stat (struct fs_node *node, struct stat *st) {
     
     }
     
-    return node;
+    return 0;
 
 }
 

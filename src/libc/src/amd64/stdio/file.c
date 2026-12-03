@@ -378,6 +378,42 @@ int setvbuf (FILE *stream, char *buf, int mode, size_t size) {
 
 }
 
+FILE *fdopen (int fd, const char *mode) {
+
+    FILE *file;
+    
+    if (fd < 0) {
+    
+        errno = EBADF;
+        return NULL;
+    
+    }
+    
+    if (!mode) {
+    
+        errno = EINVAL;
+        return NULL;
+    
+    }
+    
+    if (!(file = malloc (sizeof (*file)))) {
+    
+        errno = ENOMEM;
+        return NULL;
+    
+    }
+    
+    memset (file, 0, sizeof (*file));
+    
+    if (!__fdopen_static (fd, mode, file)) {
+        return file;
+    }
+    
+    free (file);
+    return NULL;
+
+}
+
 FILE *fopen (const char *path, const char *mode) {
 
     FILE *file;

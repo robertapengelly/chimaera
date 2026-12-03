@@ -16,6 +16,8 @@ char *strchr (const char *s, int c);
 
 char *strncpy (char *dest, const char *src, size_t len);
 char *strcpy (char *dest, const char *src);
+
+char *strncat (char *dest, const char *src, size_t len);
 char *strcat (char *dest, const char *src);
 
 int strcasecmp (const char *s1, const char *s2);
@@ -30,6 +32,9 @@ size_t strlen (const char *s);
 
 void *memcpy (void *dest, void *src, size_t cnt);
 void *memset (void* mem, int value, size_t len);
+
+char *strerror (int errnum);
+char *strstr (const char *s1, const char *s2);
 
 size_t strcspn (const char *s, const char *reject);
 size_t strspn (const char *s, const char *accept);

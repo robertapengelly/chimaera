@@ -26,5 +26,6 @@ long strtol (const char *nptr, char **endptr, int base);
 unsigned long strtoul (const char *nptr, char **endptr, int base);
 
 void abort (void) __attribute__ ((noreturn));
+int mkstemp (char *template);
 
 #endif      /* _STDLIB_H */

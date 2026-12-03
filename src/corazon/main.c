@@ -63,7 +63,9 @@ extern void ata_install (void);
 
 extern void console_install (void);
 extern void zero_install (void);
+
 extern void procfs_install (void);
+extern void tmpfs_install (void);
 
 extern int kopen (const char *__file, int __oflag);
 
@@ -413,12 +415,14 @@ void kmain (struct boot_info *info) {
     dprintf ("[vfs] before install\n");
     vfs_install ();
     
-    /* Map a virtual /dev directory. */
     dprintf ("[vfs] before map\n");
-    map_vfs_directory ("/dev");
     
-    /* Map a virtual /proc directory. */
+    /* Map a few virtual directories. */
+    map_vfs_directory ("/dev");
     map_vfs_directory ("/proc");
+    
+    /* Initialize the /tmp directory. */
+    tmpfs_install ();
     
     /* Initialize the /proc directory. */
     procfs_install ();

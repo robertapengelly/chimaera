@@ -101,4 +101,7 @@ int fseek (FILE *stream, long offset, int whence);
 int feof (FILE *stream);
 long ftell (FILE *stream);
 
+FILE *fdopen (int fd, const char *mode);
+void perror (const char *str);
+
 #endif      /* _STDIO_H */
