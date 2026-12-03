@@ -22,7 +22,7 @@ clean:
 
 cat: $(OBJ)
 
-	../../utils/binutils/slink --oformat pe-i386 -N -e _mainCRTStartup -Map cat.map -o $@ ../../dlls/msvcrt/i386/crt0.o $^ ../../dlls/msvcrt/i386/msvcrt.lib
+	../../utils/binutils/slink --oformat axe-i386 -N -e _start -Map env.map -o $@ ../../libc/i386/crt0.o $^ ../../libc/i386/libc.a
 
 %.o: %.s
 
