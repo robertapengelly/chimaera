@@ -98,6 +98,7 @@ endif
 	utils/dosfstools/mcopy -i $@ apps/startx/startx ::/usr/bin/startx
 	utils/dosfstools/mcopy -i $@ apps/more/more ::/usr/bin/more
 	utils/dosfstools/mcopy -i $@ apps/printenv/printenv ::/usr/bin/printenv
+	utils/dosfstools/mcopy -i $@ apps/env/env ::/usr/bin/env
 
 	utils/dosfstools/mcopy -i $@ $(SRCDIR)/base/usr/share/applications/atto.desktop ::/usr/share/applications/atto.desktop
 #	utils/dosfstools/mcopy -i $@ $(SRCDIR)/base/usr/share/applications/ikaye.desktop ::/usr/share/applications/ikaye.desktop
@@ -208,6 +209,7 @@ endif
 	utils/dosfstools/mcopy -i $@ --offset 17 apps/startx/startx ::/usr/bin/startx
 	utils/dosfstools/mcopy -i $@ --offset 17 apps/more/more ::/usr/bin/more
 	utils/dosfstools/mcopy -i $@ --offset 17 apps/printenv/printenv ::/usr/bin/printenv
+	utils/dosfstools/mcopy -i $@ --offset 17 apps/env/env ::/usr/bin/env
 
 	utils/dosfstools/mcopy -i $@ --offset 17 $(SRCDIR)/base/usr/share/applications/atto.desktop ::/usr/share/applications/atto.desktop
 #	utils/dosfstools/mcopy -i $@ --offset 17 $(SRCDIR)/base/usr/share/applications/ikaye.desktop ::/usr/share/applications/ikaye.desktop

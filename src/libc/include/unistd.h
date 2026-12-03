@@ -43,6 +43,7 @@ int ftruncate (int __fd, off_t __length);
 int pipe (int __fds[2]);
 
 extern char **__environ;
-int execve (const char *__path, char *const __argv[], char *const __envp[]);
+int execve (const char *__path, char *__argv[], char *__envp[]);
+int execvp (const char *__arg, char *__argv[]);
 
 #endif      /* _UNISTD_H */

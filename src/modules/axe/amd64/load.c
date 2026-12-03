@@ -1,6 +1,7 @@
 /******************************************************************************
  * @file            load.c
  *****************************************************************************/
+#include    <errno.h>
 #include    <fcntl.h>
 #include    <stdint.h>
 #include    <stdlib.h>
@@ -75,7 +76,7 @@ int load (const char *file, ipc_message_t *message) {
     int fd;
     
     if ((fd = open (file, O_RDONLY)) < 0) {
-        return 1;
+        return errno == EACCES ? 3 : 2;
     }
     
     if (read (fd, start, 4) < 4) {

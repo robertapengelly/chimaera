@@ -1,6 +1,7 @@
 /******************************************************************************
  * @file            main.c
  *****************************************************************************/
+#include    <errno.h>
 #include    <stdint.h>
 #include    <stdio.h>
 #include    <stdlib.h>
@@ -21,6 +22,8 @@ typedef struct {
 
 } ipc_buffer_t;
 
+#define     IPC_NOTFOUND                                    2
+#define     IPC_ACCESSDENIED                                3
 #define     IPC_WRONGTYPE                                   4
 
 typedef struct {
@@ -84,7 +87,7 @@ static int msdos_executable (const char *path) {
     uint32_t header;
     
     if (!(fp = fopen (path, "rb"))) {
-        return 0;
+        return errno == EACCES ? 3 : 2;
     }
     
     mz = fread (signature, 1, 2, fp) == 2 && signature[0] == 'M' && signature[1] == 'Z';
@@ -98,7 +101,7 @@ static int msdos_executable (const char *path) {
             if ((signature[0] == 'P' && signature[1] == 'E' && !signature[2] && !signature[3]) || (signature[0] == 'N' && signature[1] == 'E') || (signature[0] == 'L' && (signature[1] == 'E' || signature[1] == 'X'))) {
             
                 fclose (fp);
-                return 0;
+                return 1;
             
             }
         
@@ -109,10 +112,10 @@ static int msdos_executable (const char *path) {
     fclose (fp);
     
     if (!mz && (!(p = strrchr (path, '.')) || strlen (p) != 4 || (p[1] != 'C' && p[1] != 'c') || (p[2] != 'O' && p[2] != 'o') || (p[3] != 'M' && p[3] != 'm'))) {
-        return 0;
+        return 1;
     }
     
-    return dos_executable_memory (path, &paragraphs, &max_paragraphs, &is_mz) && mz == is_mz;
+    return dos_executable_memory (path, &paragraphs, &max_paragraphs, &is_mz) && mz == is_mz ? 0 : 1;
 
 }
 
@@ -121,6 +124,8 @@ int main (int argc, char **argv) {
     ipc_message_t message = { 0 };
     
     char *path;
+    int ret;
+    
     uintptr_t data;
     
     (void) argc;
@@ -156,7 +161,7 @@ int main (int argc, char **argv) {
         message.data_count = 1;
         message.size = 0;
         
-        if (msdos_executable (path)) {
+        if (!(ret = msdos_executable (path))) {
         
             data = (uintptr_t) msdos_start;
             
@@ -167,7 +172,7 @@ int main (int argc, char **argv) {
         
         }
         
-        data = IPC_WRONGTYPE;
+        data = ret == 2 ? IPC_NOTFOUND : (ret == 3 ? IPC_ACCESSDENIED : IPC_WRONGTYPE);
         ipc_send (message.source, &message);
         
     }

@@ -15,7 +15,10 @@ int main (int argc, char **argv) {
     
     if (argc == 1) {
     
-        while (*env) { printf ("%s\n", *env++); }
+        while (*env) {
+            printf ("%s\n", *env++);
+        }
+        
         return 0;
     
     }

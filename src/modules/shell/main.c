@@ -1,6 +1,7 @@
 /******************************************************************************
  * @file            main.c
  *****************************************************************************/
+#include    <errno.h>
 #include    <fcntl.h>
 #include    <stdint.h>
 #include    <stdlib.h>
@@ -19,6 +20,8 @@ typedef struct {
 
 } ipc_buffer_t;
 
+#define     IPC_NOTFOUND                                    2
+#define     IPC_ACCESSDENIED                                3
 #define     IPC_WRONGTYPE                                   4
 #define     IPC_REDIRECT                                    6
 
@@ -220,6 +223,8 @@ int main (int argc, char **argv) {
             
             }
         
+        } else {
+            message.data[0] = errno == EACCES ? IPC_ACCESSDENIED : IPC_NOTFOUND;
         }
         
         ipc_send (message.source, &message);

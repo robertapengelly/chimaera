@@ -1,6 +1,7 @@
 /******************************************************************************
  * @file            main.c
  *****************************************************************************/
+#include    <errno.h>
 #include    <stdint.h>
 #include    <stdlib.h>
 #include    <stdio.h>
@@ -151,6 +152,8 @@ int main (int argc, char **argv) {
     ipc_message_t message = { 0 };
     
     char *path;
+    int ret;
+    
     size_t i;
     
     (void) argc;
@@ -189,9 +192,9 @@ int main (int argc, char **argv) {
             continue;
         }
         
-        if (load (message.buffer, &message)) {
+        if ((ret = load (message.buffer, &message))) {
         
-            message.data[0] = IPC_WRONGTYPE;
+            message.data[0] = ret == 2 ? IPC_NOTFOUND : (ret == 3 ? IPC_ACCESSDENIED : IPC_WRONGTYPE);
             message.data_count = 1;
             
             message.buffers_count = 0;

@@ -1,6 +1,7 @@
 /******************************************************************************
  * @file            main.c
  *****************************************************************************/
+#include    <errno.h>
 #include    <stdint.h>
 #include    <stdio.h>
 #include    <stdlib.h>
@@ -19,6 +20,8 @@ typedef struct {
 
 } ipc_buffer_t;
 
+#define     IPC_NOTFOUND                                    2
+#define     IPC_ACCESSDENIED                                3
 #define     IPC_WRONGTYPE                                   4
 
 typedef struct {
@@ -77,21 +80,21 @@ static int armv7_executable (const char *path) {
     FILE *fp;
     
     if (!(fp = fopen (path, "rb"))) {
-        return 0;
+        return errno == EACCES ? 3 : 2;
     }
     
     size = fread (header, 1, sizeof (header), fp);
     fclose (fp);
     
     if (size >= 52 && header[0] == 0x7F && header[1] == 'E' && header[2] == 'L' && header[3] == 'F') {
-        return header[4] == 1 && header[5] == 1 && header[6] == 1 && header[16] == 2 && !header[17] && header[18] == 40 && !header[19];
+        return header[4] == 1 && header[5] == 1 && header[6] == 1 && header[16] == 2 && !header[17] && header[18] == 40 && !header[19] ? 0 : 1;
     }
     
     if (size >= 28 && header[0] == 0xCE && header[1] == 0xFA && header[2] == 0xED && header[3] == 0xFE) {
-        return header[4] == 12 && !header[5] && !header[6] && !header[7] && header[12] == 2 && !header[13] && !header[14] && !header[15];
+        return header[4] == 12 && !header[5] && !header[6] && !header[7] && header[12] == 2 && !header[13] && !header[14] && !header[15] ? 0 : 1;
     }
     
-    return 0;
+    return 1;
 
 }
 
@@ -100,6 +103,8 @@ int main (int argc, char **argv) {
     ipc_message_t message = { 0 };
     
     char *path;
+    int ret;
+    
     uintptr_t data;
     
     (void) argc;
@@ -135,7 +140,7 @@ int main (int argc, char **argv) {
         message.data_count = 1;
         message.size = 0;
         
-        if (armv7_executable (path)) {
+        if (!(ret = armv7_executable (path))) {
         
             data = (uintptr_t) armv7_start;
             
@@ -146,7 +151,7 @@ int main (int argc, char **argv) {
         
         }
         
-        data = IPC_WRONGTYPE;
+        data = ret == 2 ? IPC_NOTFOUND : (ret == 3 ? IPC_ACCESSDENIED : IPC_WRONGTYPE);
         ipc_send (message.source, &message);
         
     }

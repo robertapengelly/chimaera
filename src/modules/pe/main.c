@@ -1,6 +1,7 @@
 /******************************************************************************
  * @file            main.c
  *****************************************************************************/
+#include    <errno.h>
 #include    <stdint.h>
 #include    <stdlib.h>
 #include    <string.h>
@@ -184,7 +185,9 @@ extern int load (const char *file, ipc_message_t *message);
 int main (int argc, char **argv) {
 
     ipc_message_t message = { 0 };
+    
     char *path;
+    int ret;
     
     (void) argc;
     (void) argv;
@@ -222,11 +225,11 @@ int main (int argc, char **argv) {
             continue;
         }
         
-        if (load (message.buffer, &message)) {
+        if ((ret = load (message.buffer, &message))) {
         
             pe_free_images ();
             
-            message.data[0] = IPC_WRONGTYPE;
+            message.data[0] = ret == 2 ? IPC_NOTFOUND : (ret == 3 ? IPC_ACCESSDENIED : IPC_WRONGTYPE);
             message.data_count = 1;
             
             message.buffers_count = 0;

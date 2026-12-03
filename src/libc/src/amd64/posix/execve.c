@@ -4,7 +4,7 @@
 #include    <errno.h>
 #include    <unistd.h>
 
-int execve (const char *__path, char *const __argv[], char *const __envp[]) {
+int execve (const char *__path, char *__argv[], char *__envp[]) {
 
     int ret;
     

@@ -2,6 +2,7 @@
  * @file            load.c
  *****************************************************************************/
 #include    <ctype.h>
+#include    <errno.h>
 #include    <fcntl.h>
 #include    <stddef.h>
 #include    <stdint.h>
@@ -443,7 +444,7 @@ int load (const char *file, ipc_message_t *message) {
     uint16_t header_size, lfanew;
     
     if ((fd = open (file, O_RDONLY)) < 0) {
-        return 1;
+        return errno == EACCES ? 3 : 2;
     }
     
     if (read (fd, &exec, 2) < 2) {

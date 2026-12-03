@@ -1065,7 +1065,7 @@ static int execute (char *prog, char *args, int saved_stdout) {
                 path = p;
             }
         
-        }    
+        }  
     
     }
     
