@@ -110,9 +110,17 @@ int zaslon_initialize (void) {
 
 }
 
+extern void zaslon_discard_click_handlers (void);
+
 int zaslon_shutdown (void) {
 
     uintptr_t data = ZASLON_SHUTDOWN;
-    return zaslon_request (&data, 1, 0);
+    int ret;
+    
+    if (!(ret = zaslon_request (&data, 1, 0))) {
+        zaslon_discard_click_handlers ();
+    }
+    
+    return ret;
 
 }

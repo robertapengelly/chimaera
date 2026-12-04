@@ -556,7 +556,7 @@ static int kbd_handler (struct regs *r) {
     
     (void) r;
     
-    for (i = 0; i < 32 && (inportb (0x64) & 1); i++) {
+    for (i = 0; i < 32 && (inportb (0x64) & 0x21) == 1; i++) {
     
         scancode = get_scancode ();
         

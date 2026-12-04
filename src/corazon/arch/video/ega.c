@@ -680,6 +680,39 @@ static void ega_move_cursor (console_t *console, uint32_t x, uint32_t y) {
 
 }
 
+static uint32_t ega_exchange_pixel (uint32_t x, uint32_t y, uint32_t colour) {
+
+    volatile uint8_t *pixel = buffer + (size_t) y * bytes_per_line + (x >> 3);
+    uint8_t mask = (uint8_t) (0x80U >> (x & 7));
+    
+    uint8_t plane, value;
+    uint32_t previous = 0;
+    
+    for (plane = 0; plane < 4; plane++) {
+    
+        select_read_plane (plane);
+        select_write_plane (plane);
+        
+        value = *pixel;
+        
+        if (value & mask) {
+            previous |= 1U << plane;
+        }
+        
+        if (colour & (1U << plane)) {
+            value |= mask;
+        } else {
+            value &= (uint8_t) ~mask;
+        }
+        
+        *pixel = value;
+    
+    }
+    
+    return previous;
+
+}
+
 static void ega_cursor (console_t *console, int show) {
 
     volatile uint8_t *pixel;
@@ -846,6 +879,8 @@ int ega_initialize (console_t *console, int need_buffer, const ega_info_t *info)
     
     console->move_cursor = ega_move_cursor;
     console->cursor = ega_cursor;
+    
+    console->exchange_pixel = ega_exchange_pixel;
     console->fill_rect = ega_fill_rect;
     
     console->clear = ega_clear;

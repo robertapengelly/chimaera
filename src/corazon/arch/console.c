@@ -2,6 +2,7 @@
  * @file            console.c
  *****************************************************************************/
 #include    <corazon/hid/kbd.h>
+#include    <corazon/hid/mouse.h>
 #include    <corazon/tasking/process.h>
 #include    <corazon/utils/misc.h>
 #include    <corazon/video/cga.h>
@@ -12,6 +13,17 @@
 #include    <errno.h>
 #include    <stdint.h>
 #include    <string.h>
+
+struct display_cursor_state {
+
+    display_cursor_t shape;
+    
+    uint32_t foreground, background;
+    uint32_t *saved;
+    
+    int visible;
+
+};
 
 static console_t idle_console = { 0 };
 
@@ -47,14 +59,125 @@ static void console_restore_interrupts (uintptr_t flags) {
 
 }
 
+static void display_draw_cursor (console_t *console, int show) {
+
+    struct display_cursor_state *cursor;
+    
+    uint32_t x, y, width, height, row, column, mask, colour;
+    size_t index;
+    
+    if (!console || !console->active || !(cursor = console->display_cursor) || cursor->visible == show) {
+        return;
+    }
+    
+    x = cursor->shape.x;
+    y = cursor->shape.y;
+    
+    width = console_get_pixel_width () - x;
+    height = console_get_pixel_height () - y;
+    
+    if (width > cursor->shape.width) {
+        width = cursor->shape.width;
+    }
+    
+    if (height > cursor->shape.height) {
+        height = cursor->shape.height;
+    }
+    
+    for (row = 0; row < height; row++) {
+    
+        for (column = 0; column < width; column++) {
+        
+            mask = 1U << column;
+            
+            if (cursor->shape.foreground_mask[row] & mask) {
+                colour = cursor->foreground;
+            } else if (cursor->shape.background_mask[row] & mask) {
+                colour = cursor->background;
+            } else {
+                continue;
+            }
+            
+            index = (size_t) row * cursor->shape.width + column;
+            
+            if (show) {
+                cursor->saved[index] = console->exchange_pixel (x + column, y + row, colour);
+            } else {
+                console->exchange_pixel (x + column, y + row, cursor->saved[index]);
+            }
+        
+        }
+    
+    }
+    
+    cursor->visible = show;
+
+}
+
 static void console_hide_cursor (console_t *console) {
 
+    display_draw_cursor (console, 0);
+    
     if (console && console->cursor_visible && console->cursor) {
     
         console->cursor (console, 0);
         console->cursor_visible = 0;
     
     }
+    
+    display_draw_cursor (console, 1);
+
+}
+
+static void console_mouse_cross (console_t *console, uint32_t old_x, uint32_t old_y, uint32_t x, uint32_t y);
+
+void console_mouse_move (int32_t x, int32_t y) {
+
+    uintptr_t flags = console_save_interrupts ();
+    struct display_cursor_state *cursor;
+    
+    int64_t next_x, next_y;
+    uint32_t width, height;
+    
+    if (g_console && (cursor = g_console->display_cursor)) {
+    
+        width = console_get_pixel_width ();
+        height = console_get_pixel_height ();
+        
+        if (width && height) {
+        
+            next_x = (int64_t) cursor->shape.x + x;
+            next_y = (int64_t) cursor->shape.y + y;
+            
+            if (next_x < 0) {
+                next_x = 0;
+            } else if ((uint64_t) next_x >= width) {
+                next_x = width - 1;
+            }
+            
+            if (next_y < 0) {
+                next_y = 0;
+            } else if ((uint64_t) next_y >= height) {
+                next_y = height - 1;
+            }
+            
+            if ((uint32_t) next_x != cursor->shape.x || (uint32_t) next_y != cursor->shape.y) {
+            
+                display_draw_cursor (g_console, 0);
+                console_mouse_cross (g_console, cursor->shape.x, cursor->shape.y, (uint32_t) next_x, (uint32_t) next_y);
+                
+                cursor->shape.x = (uint32_t) next_x;
+                cursor->shape.y = (uint32_t) next_y;
+                
+                display_draw_cursor (g_console, 1);
+            
+            }
+        
+        }
+    
+    }
+    
+    console_restore_interrupts (flags);
 
 }
 
@@ -164,6 +287,10 @@ void console_destroy (console_t *console) {
         
         if (console->input) {
             kfree (console->input);
+        }
+        
+        if (console->click_regions) {
+            kfree (console->click_regions);
         }
         
         kfree (console);
@@ -1126,6 +1253,9 @@ struct keyboard_channel {
     
     char *input;
     size_t capacity, head, count;
+    
+    uint32_t *clicks;
+    size_t click_count, click_capacity;
 
 };
 
@@ -1200,6 +1330,137 @@ static struct keyboard_channel *keyboard_find_channel (console_t *console, uint3
     }
     
     return 0;
+
+}
+
+static void keyboard_enqueue_click (struct keyboard_channel *channel, uint32_t event) {
+
+    uint32_t *buffer;
+    size_t capacity;
+    
+    if (channel->click_count == channel->click_capacity) {
+    
+        capacity = channel->click_capacity ? channel->click_capacity * 2 : CONSOLE_INPUT_SIZE / sizeof (*buffer);
+        
+        if (capacity <= channel->click_capacity || capacity > (SIZE_MAX - (PAGE_SIZE - 1)) / sizeof (*buffer) ||
+            !(buffer = kmalloc (capacity * sizeof (*buffer)))) {
+            return;
+        }
+        
+        if (channel->clicks) {
+        
+            memcpy (buffer, channel->clicks, channel->click_count * sizeof (*buffer));
+            kfree (channel->clicks);
+        
+        }
+        
+        channel->clicks = buffer;
+        channel->click_capacity = capacity;
+    
+    }
+    
+    channel->clicks[channel->click_count++] = event;
+
+}
+
+static const display_click_region_t *mouse_region_at (console_t *console, uint32_t x, uint32_t y, uint32_t mask) {
+
+    const display_click_region_t *region;
+    size_t i;
+    
+    for (i = console->click_region_count; i > 0; i--) {
+    
+        region = &console->click_regions[i - 1];
+        
+        if ((region->buttons & mask) && x >= region->x && y >= region->y &&
+            x - region->x < region->width && y - region->y < region->height) {
+            return region;
+        }
+    
+    }
+    
+    return 0;
+
+}
+
+static void mouse_cross_event (console_t *console, const display_click_region_t *region, const display_click_region_t *other) {
+
+    struct keyboard_channel *channel;
+    
+    if (region && region->event && (!other || region->pid != other->pid || region->event != other->event) &&
+        (channel = keyboard_find_channel (console, region->pid))) {
+        keyboard_enqueue_click (channel, region->event);
+    }
+
+}
+
+static void console_mouse_cross (console_t *console, uint32_t old_x, uint32_t old_y, uint32_t x, uint32_t y) {
+
+    const display_click_region_t *old_region, *region;
+    
+    if (!console->display_owner || !console->click_region_count) {
+        return;
+    }
+    
+    old_region = mouse_region_at (console, old_x, old_y, DISPLAY_MOUSE_LEAVE);
+    region = mouse_region_at (console, x, y, DISPLAY_MOUSE_LEAVE);
+    mouse_cross_event (console, old_region, region);
+    
+    old_region = mouse_region_at (console, old_x, old_y, DISPLAY_MOUSE_ENTER);
+    region = mouse_region_at (console, x, y, DISPLAY_MOUSE_ENTER);
+    mouse_cross_event (console, region, old_region);
+
+}
+
+void console_mouse_click (uint32_t buttons) {
+
+    uintptr_t flags = console_save_interrupts ();
+    
+    const display_click_region_t *region;
+    struct keyboard_channel *channel;
+    
+    uint32_t x, y, button;
+    size_t i;
+    
+    if (g_console && g_console->display_owner && g_console->display_cursor) {
+    
+        x = g_console->display_cursor->shape.x;
+        y = g_console->display_cursor->shape.y;
+        
+        for (button = BUTTON_LEFT; button <= BUTTON_RIGHT; button <<= 1) {
+        
+            if (!(buttons & button)) {
+                continue;
+            }
+            
+            for (i = g_console->click_region_count; i > 0; i--) {
+            
+                region = &g_console->click_regions[i - 1];
+                
+                if (!(region->buttons & button) || x < region->x || y < region->y ||
+                    x - region->x >= region->width || y - region->y >= region->height) {
+                    continue;
+                }
+                
+                if ((region->event || region->size) && (channel = keyboard_find_channel (g_console, region->pid))) {
+                
+                    if (region->event) {
+                        keyboard_enqueue_click (channel, region->event);
+                    } else {
+                        keyboard_enqueue (channel, region->sequence, region->size);
+                    }
+                
+                }
+                
+                break;
+            
+            }
+        
+        }
+    
+    }
+    
+    console_restore_interrupts (flags);
 
 }
 
@@ -1468,7 +1729,7 @@ static int keyboard_read (void *data, void *buf, size_t count) {
 static int keyboard_poll (void *data) {
 
     struct keyboard_channel *channel = ((struct fs_node *) data)->data;
-    return channel->count ? VFS_POLLIN : 0;
+    return (channel->count || channel->click_count) ? VFS_POLLIN : 0;
 
 }
 
@@ -1485,6 +1746,30 @@ static int keyboard_ioctl (void *data, unsigned long request, void *arg) {
     
     if (!thread || channel->owner != thread->owner) {
         return -EPERM;
+    }
+    
+    if (request == KEYBOARD_GET_CLICK) {
+    
+        uint32_t event = 0;
+        
+        flags = console_save_interrupts ();
+        
+        if (channel->click_count) {
+            event = channel->clicks[0];
+        }
+        
+        if (!mmu_copy_user (thread->owner->pd, (uintptr_t) arg, &event, sizeof (event), 1)) {
+            ret = -EFAULT;
+        } else if (channel->click_count) {
+        
+            channel->click_count--;
+            memmove (channel->clicks, channel->clicks + 1, channel->click_count * sizeof (event));
+        
+        }
+        
+        console_restore_interrupts (flags);
+        return ret;
+    
     }
     
     if (request != KEYBOARD_SHORTCUT) {
@@ -1589,6 +1874,10 @@ static void keyboard_close (void *data) {
     
     if (channel->input) {
         kfree (channel->input);
+    }
+    
+    if (channel->clicks) {
+        kfree (channel->clicks);
     }
     
     kfree (channel);
@@ -1903,6 +2192,165 @@ struct fs_node *console_open (void *data, const char *path, size_t depth) {
 
 }
 
+static int display_set_cursor (console_t *console, struct fs_node *node, struct thread *thread, void *arg) {
+
+    display_cursor_t shape;
+    
+    struct display_cursor_state *cursor = 0, *previous;
+    uintptr_t flags;
+    
+    if (!console->exchange_pixel) {
+        return -ENODEV;
+    }
+    
+    if (!arg) {
+        return -EFAULT;
+    }
+    
+    if (thread->user_mode) {
+    
+        if (!mmu_copy_user (thread->owner->pd, (uintptr_t) arg, &shape, sizeof (shape), 0)) {
+            return -EFAULT;
+        }
+    
+    } else {
+        memcpy (&shape, arg, sizeof (shape));
+    }
+    
+    if (shape.width || shape.height) {
+    
+        if (!shape.width || !shape.height || shape.width > DISPLAY_CURSOR_MAX || shape.height > DISPLAY_CURSOR_MAX ||
+            shape.x >= console_get_pixel_width () || shape.y >= console_get_pixel_height ()) {
+            return -EINVAL;
+        }
+        
+        if (!(cursor = kmalloc (sizeof (*cursor) + (size_t) shape.width * shape.height * sizeof (uint32_t)))) {
+            return -ENOMEM;
+        }
+        
+        cursor->shape = shape;
+        cursor->saved = (uint32_t *) (cursor + 1);
+        cursor->visible = 0;
+        
+        cursor->foreground = console->make_colour ((uint8_t) (shape.foreground >> 16), (uint8_t) (shape.foreground >> 8), (uint8_t) shape.foreground);
+        cursor->background = console->make_colour ((uint8_t) (shape.background >> 16), (uint8_t) (shape.background >> 8), (uint8_t) shape.background);
+    
+    }
+    
+    flags = console_save_interrupts ();
+    
+    if (console->display_owner != node) {
+    
+        console_restore_interrupts (flags);
+        
+        if (cursor) {
+            kfree (cursor);
+        }
+        
+        return -EPERM;
+    
+    }
+    
+    display_draw_cursor (console, 0);
+    
+    previous = console->display_cursor;
+    console->display_cursor = cursor;
+    
+    display_draw_cursor (console, 1);
+    console_restore_interrupts (flags);
+    
+    if (previous) {
+        kfree (previous);
+    }
+    
+    return 0;
+
+}
+
+static int display_set_click_regions (console_t *console, struct fs_node *node, struct thread *thread, void *arg) {
+
+    display_click_regions_t request;
+    display_click_region_t *regions = 0, *previous, *region;
+    
+    uintptr_t flags;
+    size_t size, i;
+    uint32_t width = console_get_pixel_width (), height = console_get_pixel_height ();
+    
+    if (!arg || !mmu_copy_user (thread->owner->pd, (uintptr_t) arg, &request, sizeof (request), 0)) {
+        return -EFAULT;
+    }
+    
+    if (request.count > (SIZE_MAX - PAGE_SIZE) / sizeof (*regions)) {
+        return -EINVAL;
+    }
+    
+    if (request.count) {
+    
+        size = request.count * sizeof (*regions);
+        
+        if (!mmu_user_buffer_valid (thread->owner->pd, (uintptr_t) request.regions, size, 0)) {
+            return -EFAULT;
+        }
+        
+        if (!(regions = kmalloc (size))) {
+            return -ENOMEM;
+        }
+        
+        if (!mmu_copy_user (thread->owner->pd, (uintptr_t) request.regions, regions, size, 0)) {
+        
+            kfree (regions);
+            return -EFAULT;
+        
+        }
+        
+        for (i = 0; i < request.count; i++) {
+        
+            region = &regions[i];
+            
+            if (!region->width || !region->height || region->x >= width || region->y >= height ||
+                region->width > width - region->x || region->height > height - region->y ||
+                !region->buttons || (region->buttons & ~(BUTTON_LEFT | BUTTON_MIDDLE | BUTTON_RIGHT | DISPLAY_MOUSE_ENTER | DISPLAY_MOUSE_LEAVE)) ||
+                ((region->buttons & (DISPLAY_MOUSE_ENTER | DISPLAY_MOUSE_LEAVE)) && region->size) ||
+                region->size > sizeof (region->sequence) || (region->size && region->event) || ((region->size || region->event) && !region->pid)) {
+                
+                kfree (regions);
+                return -EINVAL;
+            
+            }
+        
+        }
+    
+    }
+    
+    flags = console_save_interrupts ();
+    
+    if (console->display_owner != node) {
+    
+        console_restore_interrupts (flags);
+        
+        if (regions) {
+            kfree (regions);
+        }
+        
+        return -EPERM;
+    
+    }
+    
+    previous = console->click_regions;
+    
+    console->click_regions = regions;
+    console->click_region_count = request.count;
+    
+    console_restore_interrupts (flags);
+    
+    if (previous) {
+        kfree (previous);
+    }
+    
+    return 0;
+
+}
+
 static int display_ioctl (void *data, unsigned long request, void *arg) {
 
     struct fs_node *node = (struct fs_node *) data;
@@ -1928,6 +2376,14 @@ static int display_ioctl (void *data, unsigned long request, void *arg) {
     info.type = console_get_type ();
     info.width = console_get_pixel_width ();
     info.height = console_get_pixel_height ();
+    
+    if (request == DISPLAY_SET_CLICK_REGIONS) {
+        return display_set_click_regions (console, node, thread, arg);
+    }
+    
+    if (request == DISPLAY_SET_CURSOR) {
+        return display_set_cursor (console, node, thread, arg);
+    }
     
     if (request == DISPLAY_SET_INPUT_FOCUS) {
     
@@ -2038,7 +2494,11 @@ static int display_ioctl (void *data, unsigned long request, void *arg) {
             console->active = active;
         
         } else if (console->active) {
+        
+            display_draw_cursor (console, 0);
             console->refresh (console);
+            display_draw_cursor (console, 1);
+        
         }
     
     } else {
@@ -2059,6 +2519,24 @@ static void display_close (void *data) {
     
     if (console && console->display_owner == node) {
     
+        display_draw_cursor (console, 0);
+        
+        if (console->display_cursor) {
+        
+            kfree (console->display_cursor);
+            console->display_cursor = 0;
+        
+        }
+        
+        if (console->click_regions) {
+        
+            kfree (console->click_regions);
+            
+            console->click_regions = 0;
+            console->click_region_count = 0;
+        
+        }
+        
         console->display_owner = 0;
         console->keyboard_focus = 0;
         

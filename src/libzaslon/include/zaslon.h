@@ -35,6 +35,7 @@
 #define     ZASLON_POLL_APP_MENU                            23
 #define     ZASLON_COMPLETE_APP_MENU                        24
 #define     ZASLON_GET_APP_MENU_RESULT                      25
+#define     ZASLON_REGISTER_CLICK                           26
 
 #define     ZASLON_MENU_NO_RESULT                           1
 
@@ -54,6 +55,10 @@
 #define     ZASLON_MOD_ALT                                  0x04U
 #define     ZASLON_MOD_GUI                                  0x08U
 #define     ZASLON_MOD_ALTGR                                0x10U
+
+#define     ZASLON_BUTTON_LEFT                              0x01U
+#define     ZASLON_BUTTON_MIDDLE                            0x02U
+#define     ZASLON_BUTTON_RIGHT                             0x04U
 
 typedef enum {
 
@@ -178,6 +183,14 @@ int zaslon_get_app_menu (uint32_t pid, struct menu_entry **menu, size_t *count);
 
 int zaslon_dispatch_app_menu (void);
 int zaslon_call_app_menu (uint32_t pid, size_t index, int *result);
+
+int zaslon_register_click_handler (uint32_t x, uint32_t y, uint32_t width, uint32_t height, uint32_t buttons, int (*handler) (void *), void *context);
+int zaslon_register_click (uint32_t x, uint32_t y, uint32_t width, uint32_t height, uint32_t buttons, const char *sequence);
+
+int zaslon_register_mouse_enter_handler (uint32_t x, uint32_t y, uint32_t width, uint32_t height, int (*handler) (void *), void *context);
+int zaslon_register_mouse_leave_handler (uint32_t x, uint32_t y, uint32_t width, uint32_t height, int (*handler) (void *), void *context);
+
+int zaslon_dispatch_click (int fd, int *result);
 
 int zaslon_register_shortcut (int fd, uint32_t key, uint32_t modifiers, const char *sequence);
 int zaslon_child_exited (uint32_t pid);

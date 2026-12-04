@@ -63,6 +63,7 @@ extern void ata_install (void);
 
 extern void console_install (void);
 extern void zero_install (void);
+extern void mouse_install (void);
 
 extern void procfs_install (void);
 extern void tmpfs_install (void);
@@ -399,7 +400,11 @@ void kmain (struct boot_info *info) {
         acpi_install ();
     }
     
+    /* Initilaize the keyboard. */
     kbd_install ();
+    
+    /* Initilaize the mouse. */
+    mouse_install ();
     
     /* Enable interrupts. */
     __asm__ __volatile__ ("sti");

@@ -100,6 +100,12 @@ __attribute__ ((packed)) typedef struct console {
     struct fs_node *display_owner;
     uint32_t keyboard_focus;
     
+    struct display_cursor_state *display_cursor;
+    uint32_t (*exchange_pixel) (uint32_t x, uint32_t y, uint32_t colour);
+    
+    display_click_region_t *click_regions;
+    size_t click_region_count;
+    
     void (*cursor) (console_t *console, int show);
 
 } console_t;
@@ -128,6 +134,9 @@ void console_release_keyboard (struct process *process);
 
 void console_initialize (const console_info_t *info);
 void console_move_cursor (uint32_t x, uint32_t y);
+
+void console_mouse_move (int32_t x, int32_t y);
+void console_mouse_click (uint32_t buttons);
 
 void console_input_char (char ch);
 void console_put_char (char ch);

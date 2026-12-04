@@ -13,6 +13,8 @@
 #define     KEY_MOD_ALTGR               0x10U
 
 #define     KEYBOARD_SHORTCUT           0x4B00
+#define     KEYBOARD_GET_CLICK          0x4B01
+
 #define     KEYBOARD_SEQUENCE_MAX       16
 
 typedef struct {

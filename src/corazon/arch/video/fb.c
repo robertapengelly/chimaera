@@ -302,6 +302,18 @@ static void framebuffer_move_cursor (console_t *console, uint32_t x, uint32_t y)
 
 }
 
+static uint32_t framebuffer_exchange_pixel (uint32_t x, uint32_t y, uint32_t colour) {
+
+    uint32_t *pixel, previous;
+    
+    pixel = (uint32_t *) ((uint8_t *) (uintptr_t) framebuffer.address + (size_t) y * framebuffer.pitch + (size_t) x * sizeof (uint32_t));
+    previous = *pixel;
+    
+    *pixel = colour;
+    return previous;
+
+}
+
 static void framebuffer_cursor (console_t *console, int show) {
 
     uint32_t *pixel, *saved_pixel, x, row;
@@ -400,6 +412,7 @@ int framebuffer_initialize (console_t *console, int need_buffer, framebuffer_inf
     
     console->move_cursor = framebuffer_move_cursor;
     console->cursor = framebuffer_cursor;
+    console->exchange_pixel = framebuffer_exchange_pixel;
     
     console->clear = framebuffer_clear;
     console->putchar = framebuffer_putchar;

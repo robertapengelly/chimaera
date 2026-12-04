@@ -1,7 +1,9 @@
 /******************************************************************************
  * @file            zaslon.c
  *****************************************************************************/
+#include    <corazon/hid/mouse.h>
 #include    <corazon/video/disp.h>
+
 #include    <sys/ioctl.h>
 
 #include    <fcntl.h>
@@ -82,6 +84,16 @@ struct zaslon_window {
 
 };
 
+struct zaslon_click {
+
+    struct zaslon_region region;
+    uint32_t buttons, size, event;
+    
+    char sequence[KEYBOARD_SEQUENCE_MAX];
+    struct zaslon_click *next;
+
+};
+
 struct zaslon_client {
 
     uint32_t pid, parent_pid;
@@ -98,6 +110,7 @@ struct zaslon_client {
     int menu_state, menu_result;
     
     struct zaslon_window *windows;
+    struct zaslon_click *clicks;
     struct zaslon_client *next;
 
 };
@@ -110,6 +123,7 @@ struct zaslon_client {
 
 static struct zaslon_client *clients = 0, *input_grab = 0;
 static int windows_dirty = 0;
+static int click_regions_dirty = 0, click_regions_installed = 0;
 
 static struct zaslon_region clip_region, invalid_region;
 static int clip_active = 0, invalid_valid = 0;
@@ -382,6 +396,40 @@ static int clear_desktop (int fd, const display_info_t *info) {
     return fill_rect (fd, 0, 0, info->width, info->height, desktop_colour (info));
 }
 
+static void initialize_cursor (int fd, const display_info_t *info) {
+
+    static const uint32_t foreground[] = {
+    
+        0x001, 0x003, 0x005, 0x009, 0x011, 0x061, 0x081, 0x101,
+        0x201, 0x401, 0xFE1, 0x011, 0x009, 0x005, 0x003, 0x001
+    
+    };
+    
+    static const uint32_t background[] = {
+    
+        0x000, 0x000, 0x002, 0x006, 0x00E, 0x01E, 0x07E, 0x0FE,
+        0x1FE, 0x3FE, 0x01E, 0x00E, 0x006, 0x002, 0x000, 0x000
+    
+    };
+    
+    display_cursor_t cursor = { 0 };
+    
+    cursor.x = info->width / 2;
+    cursor.y = info->height / 2;
+    
+    cursor.width = 12;
+    cursor.height = sizeof (foreground) / sizeof (*foreground);
+    
+    cursor.foreground = 0x000000;
+    cursor.background = 0xFFFFFF;
+    
+    memcpy (cursor.foreground_mask, foreground, sizeof (foreground));
+    memcpy (cursor.background_mask, background, sizeof (background));
+    
+    ioctl (fd, DISPLAY_SET_CURSOR, &cursor);
+
+}
+
 static int initialize (int *fd, display_info_t *info) {
 
     uint32_t percent;
@@ -415,7 +463,10 @@ static int initialize (int *fd, display_info_t *info) {
             }
             
             if (clear_desktop (*fd, info) == 0 && ioctl (*fd, DISPLAY_PRESENT, (void *) 0) == 0) {
+            
+                initialize_cursor (*fd, info);
                 return 1;
+            
             }
         
         }
@@ -844,7 +895,9 @@ static int set_input_grab (int fd, struct zaslon_client *client, int grab) {
     }
     
     invalidate_client (client);
+    
     input_grab = grab ? client : 0;
+    click_regions_dirty = 1;
     
     return 0;
 
@@ -899,6 +952,7 @@ static int initialize_client (int *fd, display_info_t *info, uint32_t pid) {
     client->menu_result = 0;
     
     client->windows = 0;
+    client->clicks = 0;
     client->next = 0;
     
     if (!clients) {
@@ -1092,6 +1146,8 @@ static int create_window (int fd, const display_info_t *info, struct zaslon_clie
     }
     
     invalidate_window (client, window);
+    click_regions_dirty = 1;
+    
     return 0;
 
 }
@@ -1099,6 +1155,7 @@ static int create_window (int fd, const display_info_t *info, struct zaslon_clie
 static void discard_windows (struct zaslon_client *client) {
 
     struct zaslon_window *window;
+    click_regions_dirty = 1;
     
     while ((window = client->windows)) {
     
@@ -1119,13 +1176,233 @@ static void discard_windows (struct zaslon_client *client) {
 
 }
 
+static int append_click_region (display_click_region_t **regions, size_t *count, size_t *capacity, const struct zaslon_region *bounds, uint32_t pid, const struct zaslon_click *click) {
+
+    display_click_region_t *region, *replacement;
+    size_t next_capacity;
+    
+    if (*count == *capacity) {
+    
+        next_capacity = *capacity ? *capacity * 2 : 8;
+        
+        if (next_capacity < *capacity || next_capacity > SIZE_MAX / sizeof (*region) ||
+            !(replacement = realloc (*regions, next_capacity * sizeof (*region)))) {
+            return 1;
+        }
+        
+        *regions = replacement;
+        *capacity = next_capacity;
+    
+    }
+    
+    region = *regions;
+    region += *count;
+    
+    memset (region, 0, sizeof (*region));
+    
+    region->x = bounds->left;
+    region->y = bounds->top;
+    region->width = bounds->right - bounds->left;
+    region->height = bounds->bottom - bounds->top;
+    region->pid = pid;
+    
+    if (click) {
+    
+        region->buttons = click->buttons;
+        region->size = click->size;
+        region->event = click->event;
+        
+        memcpy (region->sequence, click->sequence, click->size);
+    
+    } else {
+        region->buttons = BUTTON_LEFT | BUTTON_MIDDLE | BUTTON_RIGHT | DISPLAY_MOUSE_ENTER | DISPLAY_MOUSE_LEAVE;
+    }
+    
+    (*count)++;
+    return 0;
+
+}
+
+static int update_click_regions (int fd) {
+
+    struct zaslon_client *client;
+    struct zaslon_window *window;
+    struct zaslon_click *click;
+    struct zaslon_region bounds, overlap;
+    
+    display_click_region_t *regions = 0;
+    display_click_regions_t request;
+    
+    size_t count = 0, capacity = 0;
+    uint32_t x, y, width, height;
+    int ret = 1;
+    
+    if (!click_regions_dirty) {
+        return 0;
+    }
+    
+    for (client = clients; client; client = client->next) {
+    
+        if ((!input_grab || client == input_grab) && client->clicks) {
+            break;
+        }
+    
+    }
+    
+    if (!client && !click_regions_installed) {
+    
+        click_regions_dirty = 0;
+        return 0;
+    
+    }
+    
+    if (client) {
+    
+        for (client = clients; client; client = client->next) {
+        
+            if (input_grab && client != input_grab) {
+                continue;
+            }
+            
+            for (window = client->windows; window; window = window->next) {
+            
+                if (window->data[0] == ZASLON_CREATE_BORDER || window_geometry (client, window->data, &x, &y, &width, &height)) {
+                    continue;
+                }
+                
+                bounds.left = x;
+                bounds.top = y;
+                
+                bounds.right = x + width;
+                bounds.bottom = y + height;
+                
+                if (append_click_region (&regions, &count, &capacity, &bounds, client->pid, 0)) {
+                    goto done;
+                }
+                
+                for (click = client->clicks; click; click = click->next) {
+                
+                    overlap.left = click->region.left > bounds.left ? click->region.left : bounds.left;
+                    overlap.top = click->region.top > bounds.top ? click->region.top : bounds.top;
+                    overlap.right = click->region.right < bounds.right ? click->region.right : bounds.right;
+                    overlap.bottom = click->region.bottom < bounds.bottom ? click->region.bottom : bounds.bottom;
+                    
+                    if (overlap.left >= overlap.right || overlap.top >= overlap.bottom) {
+                        continue;
+                    }
+                    
+                    if (append_click_region (&regions, &count, &capacity, &overlap, client->pid, click)) {
+                        goto done;
+                    }
+                
+                }
+            
+            }
+        
+        }
+    
+    }
+    
+    request.regions = regions;
+    request.count = count;
+    
+    if (!ioctl (fd, DISPLAY_SET_CLICK_REGIONS, &request)) {
+    
+        click_regions_installed = count != 0;
+        click_regions_dirty = 0;
+        ret = 0;
+    
+    }
+
+done:
+    
+    free (regions);
+    return ret;
+
+}
+
+static int register_click (int fd, struct zaslon_client *client, const uintptr_t *data, const void *sequence, size_t size, uint32_t event) {
+
+    struct zaslon_click *click, *previous = 0;
+    uint32_t x, y, width, height, buttons;
+    
+    if (!data[5] || (data[5] & ~(uintptr_t) (ZASLON_BUTTON_LEFT | ZASLON_BUTTON_MIDDLE | ZASLON_BUTTON_RIGHT | DISPLAY_MOUSE_ENTER | DISPLAY_MOUSE_LEAVE)) ||
+        ((data[5] & (DISPLAY_MOUSE_ENTER | DISPLAY_MOUSE_LEAVE)) && (size || (data[5] != DISPLAY_MOUSE_ENTER && data[5] != DISPLAY_MOUSE_LEAVE))) ||
+        size > KEYBOARD_SEQUENCE_MAX || (size && event) || window_geometry (client, data, &x, &y, &width, &height)) {
+        return 1;
+    }
+    
+    buttons = (uint32_t) data[5];
+    
+    for (click = client->clicks; click; click = click->next) {
+    
+        if (click->region.left == x && click->region.top == y && click->region.right == x + width &&
+            click->region.bottom == y + height && click->buttons == buttons) {
+            break;
+        }
+        
+        previous = click;
+    
+    }
+    
+    if (!size && !event) {
+    
+        if (click) {
+        
+            if (previous) {
+                previous->next = click->next;
+            } else {
+                client->clicks = click->next;
+            }
+            
+            free (click);
+        
+        }
+    
+    } else {
+    
+        if (!click) {
+        
+            if (!(click = malloc (sizeof (*click)))) {
+                return 1;
+            }
+            
+            click->region.left = x;
+            click->region.top = y;
+            click->region.right = x + width;
+            click->region.bottom = y + height;
+            click->buttons = buttons;
+            click->next = 0;
+            
+            if (previous) {
+                previous->next = click;
+            } else {
+                client->clicks = click;
+            }
+        
+        }
+        
+        click->size = (uint32_t) size;
+        click->event = event;
+        
+        if (size) {
+            memcpy (click->sequence, sequence, size);
+        }
+    
+    }
+    
+    click_regions_dirty = 1;
+    return update_click_regions (fd);
+
+}
+
 static int show_windows (int fd, const display_info_t *info) {
 
     struct zaslon_client *client;
     struct zaslon_window *window;
     
     if (!windows_dirty) {
-        return 0;
+        return update_click_regions (fd);
     }
     
     if (invalid_valid && redraw_region (fd, info, &invalid_region)) {
@@ -1144,7 +1421,7 @@ static int show_windows (int fd, const display_info_t *info) {
     
     }
     
-    if (ioctl (fd, DISPLAY_PRESENT, (void *) 0) != 0) {
+    if (update_click_regions (fd) || ioctl (fd, DISPLAY_PRESENT, (void *) 0) != 0) {
         return 1;
     }
     
@@ -1175,6 +1452,8 @@ static int clear_client (int fd, const display_info_t *info, struct zaslon_clien
 static int shutdown_client (int *fd, const display_info_t *info, struct zaslon_client *client) {
 
     struct zaslon_client *previous, *target;
+    struct zaslon_click *click;
+    
     int ret;
     
     if (clients == client) {
@@ -1204,6 +1483,13 @@ static int shutdown_client (int *fd, const display_info_t *info, struct zaslon_c
     
     }
     
+    while ((click = client->clicks)) {
+    
+        client->clicks = click->next;
+        free (click);
+    
+    }
+    
     free (client->app_menu);
     free (client);
     
@@ -1219,6 +1505,9 @@ static int shutdown_client (int *fd, const display_info_t *info, struct zaslon_c
     
     windows_dirty = 0;
     invalid_valid = 0;
+    
+    click_regions_installed = 0;
+    click_regions_dirty = 0;
     
     ret = close (*fd);
     
@@ -1704,6 +1993,10 @@ int main (int argc, char **argv) {
             ret = get_window_size (&info, client, data, data);
             reply_count = 4;
         
+        } else if (fd >= 0 && client && message.data_count == 6 && data[0] == ZASLON_REGISTER_CLICK) {
+            ret = register_click (fd, client, data, buffer, message.size, 0);
+        } else if (fd >= 0 && client && message.data_count == 7 && data[0] == ZASLON_REGISTER_CLICK && !message.size && data[6] <= UINT32_MAX) {
+            ret = register_click (fd, client, data, 0, 0, (uint32_t) data[6]);
         } else if (fd >= 0 && client && message.data_count == 2 && data[0] == ZASLON_GRAB_INPUT && data[1] <= 1 && !message.size) {
         
             ret = set_input_grab (fd, client, (int) data[1]);

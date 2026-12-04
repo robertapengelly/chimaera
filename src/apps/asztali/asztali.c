@@ -465,8 +465,19 @@ struct child_process {
 
 };
 
+#define     KEY_MENU_CLOSED                 (-2)
+#define     KEY_MENU_SELECTION              (-3)
+#define     KEY_MENU_ACTIVATE               (-4)
+
 static struct vector running_children = { 0 };
+
+static size_t menu_hover_item = 0, menu_hover_count = 0;
+static int menu_hover_pending = 0;
+
+static int menu_active = -1;
 static int keyboard_fd = -1;
+
+static size_t menu_click_item = 0;
 
 static int close_child (void) {
 
@@ -488,12 +499,17 @@ static int close_child (void) {
 
 }
 
-static int draw_menus (struct menu_entry *menu, size_t count, int index);
+struct menu_entry *menu = 0;
+size_t count = 0;
+
+static int draw_menus (int menu_index, size_t selected_item);
 
 static int read_key (void) {
 
     unsigned char ch;
-    int ret, status;
+    
+    int active = menu_active;
+    int ret, status, result;
     
     pid_t pid;
     size_t i;
@@ -546,11 +562,27 @@ static int read_key (void) {
             
             }
             
-            ret = zaslon_child_exited ((uint32_t) pid) || draw_menus (0, 0, -1) || zaslon_show_windows ();
+            ret = zaslon_child_exited ((uint32_t) pid) || draw_menus (-1, 0) || zaslon_show_windows ();
+            menu_active = -1;
             
             if (ret) {
                 return EOF;
             }
+        
+        }
+        
+        if (active >= 0 && menu_active != active) {
+            return KEY_MENU_CLOSED;
+        }
+        
+        if (active >= 0 && menu_click_item) {
+            return KEY_MENU_ACTIVATE;
+        }
+        
+        if (active >= 0 && menu_hover_pending) {
+        
+            menu_hover_pending = 0;
+            return KEY_MENU_SELECTION;
         
         }
         
@@ -574,6 +606,16 @@ static int read_key (void) {
             continue;
         }
         
+        ret = zaslon_dispatch_click (keyboard_fd, &result);
+        
+        if (ret < 0 || (ret > 0 && result)) {
+            return EOF;
+        }
+        
+        if (ret > 0) {
+            continue;
+        }
+        
         ret = read (keyboard_fd, &ch, 1);
         
         if (ret < 0 && (errno == EAGAIN || errno == EINTR)) {
@@ -594,26 +636,160 @@ static int draw_menu_label (uint32_t x, uint32_t y, uint32_t width, uint32_t hei
     return zaslon_create_window (x, y, width, height, background, foreground, "") || zaslon_create_window (x + 1, y + 1, width - 2, height - 2, ZASLON_TRANSPARENT, foreground, text ? text : "");
 }
 
+static int handler_home (void *context) {
+
+    struct child_process *child;
+    int ret;
+    
+    (void) context;
+    
+    if (menu_active >= 0) {
+    
+        ret = draw_menus (-1, 0) || zaslon_show_windows ();
+        menu_active = -1;
+        
+        return ret;
+    
+    }
+    
+    if (zaslon_grab_input (1)) {
+        return 1;
+    }
+    
+    menu_active = 0;
+    
+    if (running_children.length > 0) {
+    
+        child = (struct child_process *) running_children.data[running_children.length - 1];
+        
+        if (zaslon_get_app_menu (child->pid, &menu, &count)) {
+            return 1;
+        }
+    
+    }
+    
+    ret = draw_menus (0, 0) || zaslon_show_windows ();
+    return zaslon_grab_input (0) || ret;
+
+}
+
+static int handler_mouse_enter (void *context) {
+
+    if (menu_active >= 0) {
+    
+        menu_hover_item = (size_t) (uintptr_t) context;
+        menu_hover_pending = 1;
+    
+    }
+    
+    return 0;
+
+}
+
+static int handler_mouse_leave (void *context) {
+
+    (void) context;
+    
+    if (menu_active >= 0) {
+    
+        menu_hover_item = 0;
+        menu_hover_pending = 1;
+    
+    }
+    
+    return 0;
+
+}
+
+static int handler_menu_click (void *context) {
+
+    size_t item = (size_t) (uintptr_t) context;
+    
+    if (menu_active >= 0 && item && item <= menu_hover_count) {
+        menu_click_item = item;
+    }
+    
+    return 0;
+
+}
+
+static int register_menu_hover (size_t items) {
+
+    size_t i;
+    
+    for (i = 0; i < items; i++) {
+    
+        if (zaslon_register_mouse_enter_handler (0, (i * 7) + 5, 22, 7, handler_mouse_enter, (void *) (uintptr_t) (i + 1)) ||
+            zaslon_register_mouse_leave_handler (0, (i * 7) + 5, 22, 7, handler_mouse_leave, 0) ||
+            zaslon_register_click_handler (0, (i * 7) + 5, 22, 7, ZASLON_BUTTON_LEFT, handler_menu_click, (void *) (uintptr_t) (i + 1))) {
+            return 1;
+        }
+        
+        menu_hover_count++;
+    
+    }
+    
+    return 0;
+
+}
+
+static int unregister_menu_hover (void) {
+
+    size_t i;
+    
+    for (i = 0; i < menu_hover_count; i++) {
+    
+        if (zaslon_register_mouse_enter_handler (0, (i * 7) + 5, 22, 7, 0, 0) ||
+            zaslon_register_mouse_leave_handler (0, (i * 7) + 5, 22, 7, 0, 0) ||
+            zaslon_register_click_handler (0, (i * 7) + 5, 22, 7, ZASLON_BUTTON_LEFT, 0, 0)) {
+            return 1;
+        }
+    
+    }
+    
+    menu_hover_count = 0;
+    menu_hover_item = 0;
+    menu_hover_pending = 0;
+    menu_click_item = 0;
+    
+    return 0;
+
+}
+
 static const char *menu_titles[] = {
 
     "Applications"
 
 };
 
-static int draw_menus (struct menu_entry *menu, size_t count, int index) {
+static int draw_menus (int menu_index, size_t selected_item) {
 
     struct child_process *child;
     
+    int active, ret;
     size_t i;
-    int active;
+    
+    size_t previous_item = 0;
+    
+    if (menu_index == -1 && unregister_menu_hover ()) {
+        return 1;
+    }
     
     if (running_children.length == 0) {
     
-        size_t count = sizeof (menu_titles) / sizeof (menu_titles[0]);
+        if (menu_index == -1 && menu_active == 0) {
+        
+            if (zaslon_clear_region (0, 5, 22, vec_entries.length * 7)) {
+                return 1;
+            }
+        
+        }
+        
+        count = sizeof (menu_titles) / sizeof (menu_titles[0]);
         
         for (i = 0; i < count; i++) {
         
-            active = index >= 0 && (size_t) index == i;
+            active = menu_index >= 0 && (size_t) menu_index == i;
             
             if (zaslon_clear_region (i * 22, 0, 22, 5) || zaslon_create_window_aligned (i * 22, 0, 22, 5, active ? 0xFFFBFE : ZASLON_TRANSPARENT, active ? 0x1C1B1F : 0xDEDEDE, menu_titles[i], ZASLON_ALIGN_CENTER)) {
                 return 1;
@@ -621,14 +797,16 @@ static int draw_menus (struct menu_entry *menu, size_t count, int index) {
         
         }
         
-        if (index == 0) {
+        if (zaslon_register_click_handler (0, 0, 22, 5, ZASLON_BUTTON_LEFT, handler_home, 0)) {
+            return 1;
+        }
+        
+        if (menu_index == 0) {
         
             struct desktop_entry *de;
             
             char *child_argv[4] = { 0 };
             int pid, ch;
-            
-            int previous = -1, selected = vec_entries.length ? 0 : -1;
             
             for (i = 0; i < vec_entries.length; i++) {
             
@@ -640,23 +818,27 @@ static int draw_menus (struct menu_entry *menu, size_t count, int index) {
             
             }
             
+            if (register_menu_hover (vec_entries.length)) {
+                return 1;
+            }
+            
             for (;;) {
             
-                if (previous >= 0) {
+                if (previous_item > 0) {
                 
-                    de = (struct desktop_entry *) vec_entries.data[previous];
+                    de = (struct desktop_entry *) vec_entries.data[previous_item - 1];
                     
-                    if (zaslon_clear_region (0, (previous * 7) + 5, 22, 7) || draw_menu_label (0, (previous * 7) + 5, 22, 7, 0x1C1B1F, 0xDEDEDE, de->name)) {
+                    if (zaslon_clear_region (0, ((previous_item - 1) * 7) + 5, 22, 7) || draw_menu_label (0, ((previous_item - 1) * 7) + 5, 22, 7, 0x1C1B1F, 0xDEDEDE, de->name)) {
                         return 1;
                     }
                 
                 }
                 
-                if (selected >= 0) {
+                if (selected_item > 0) {
                 
-                    de = (struct desktop_entry *) vec_entries.data[selected];
+                    de = (struct desktop_entry *) vec_entries.data[selected_item - 1];
                     
-                    if (zaslon_clear_region (0, (selected * 7) + 5, 22, 7) || draw_menu_label (0, (selected * 7) + 5, 22, 7, 0x36343B, 0xE6E1E5, de->name)) {
+                    if (zaslon_clear_region (0, ((selected_item - 1) * 7) + 5, 22, 7) || draw_menu_label (0, ((selected_item - 1) * 7) + 5, 22, 7, 0x36343B, 0xE6E1E5, de->name)) {
                         return 1;
                     }
                 
@@ -666,17 +848,30 @@ static int draw_menus (struct menu_entry *menu, size_t count, int index) {
                     return 1;
                 }
                 
-                while ((ch = read_key ()) != EOF) {
+                while ((ch = read_key ()) >= 0 || ch == KEY_MENU_ACTIVATE) {
                 
-                    if (ch == '\n' || ch == '\r') {
+                    if (ch == KEY_MENU_ACTIVATE || ch == '\n' || ch == '\r') {
                     
+                        if (ch == KEY_MENU_ACTIVATE) {
+                        
+                            selected_item = menu_click_item;
+                            menu_click_item = 0;
+                        
+                        }
+                    
+                        if (selected_item == 0) {
+                            continue;
+                        }
+                        
                         count = vec_entries.length;
                         
-                        if ((count && zaslon_clear_region (0, 5, 22, count * 7)) || draw_menus (0, 0, -1) || zaslon_show_windows ()) {
+                        if ((count && zaslon_clear_region (0, 5, 22, count * 7)) || draw_menus (-1, 0) || zaslon_show_windows ()) {
                             return 1;
                         }
                         
-                        if (selected >= 0 && (de = (struct desktop_entry *) vec_entries.data[selected])) {
+                        menu_active = -1;
+                        
+                        if (selected_item > 0 && (de = (struct desktop_entry *) vec_entries.data[selected_item - 1])) {
                         
                             memset (child_argv, 0, sizeof (char *) * 4);
                             
@@ -723,7 +918,10 @@ static int draw_menus (struct menu_entry *menu, size_t count, int index) {
                             
                             }
                             
-                            return draw_menus (0, 0, -1) || zaslon_show_windows ();
+                            ret = draw_menus (-1, 0) || zaslon_show_windows ();
+                            menu_active = -1;
+                            
+                            return ret;
                         
                         }
                         
@@ -754,10 +952,15 @@ static int draw_menus (struct menu_entry *menu, size_t count, int index) {
                         }
                         
                         if (!ready) {
-                            return (vec_entries.length && zaslon_clear_region (0, 5, 22, vec_entries.length * 7)) || draw_menus (0, 0, -1) || zaslon_show_windows ();
+                        
+                            int ret = draw_menus (-1, 0) || zaslon_show_windows ();
+                            menu_active = -1;
+                            
+                            return ret;
+                        
                         }
                         
-                        if ((ch = read_key ()) == EOF) {
+                        if ((ch = read_key ()) < 0) {
                             break;
                         }
                         
@@ -765,7 +968,7 @@ static int draw_menus (struct menu_entry *menu, size_t count, int index) {
                             continue;
                         }
                         
-                        if ((ch = read_key ()) == EOF) {
+                        if ((ch = read_key ()) < 0) {
                             break;
                         }
                         
@@ -781,22 +984,39 @@ static int draw_menus (struct menu_entry *menu, size_t count, int index) {
                         
                         }
                         
-                        if (ch == EOF) {
+                        if (ch < 0) {
                             break;
                         }
                         
-                        previous = selected;
+                        previous_item = selected_item;
                         
-                        if (ch == 'A' && selected > 0) {
+                        if (ch == 'A') {
                         
-                            selected--;
+                            if (selected_item > 0) {
+                                selected_item--;
+                            }
+                            
+                            if (selected_item == 0) {
+                                selected_item = vec_entries.length;
+                            }
+                            
                             break;
                         
                         }
                         
-                        if (ch == 'B' && selected >= 0 && (size_t) selected + 1 < vec_entries.length) {
+                        if (ch == 'B') {
                         
-                            selected++;
+                            if (selected_item >= 0 && selected_item < vec_entries.length) {
+                            
+                                selected_item++;
+                                break;
+                            
+                            }
+                            
+                            if (selected_item == vec_entries.length) {
+                                selected_item = 1;
+                            }
+                            
                             break;
                         
                         }
@@ -805,8 +1025,21 @@ static int draw_menus (struct menu_entry *menu, size_t count, int index) {
                 
                 }
                 
-                if (ch == EOF) {
-                    return 1;
+                if (ch == KEY_MENU_ACTIVATE) {
+                    continue;
+                }
+                
+                if (ch == KEY_MENU_SELECTION) {
+                
+                    previous_item = selected_item;
+                    selected_item = menu_hover_item;
+                    
+                    continue;
+                
+                }
+                
+                if (ch < 0) {
+                    return ch == EOF;
                 }
             
             }
@@ -817,8 +1050,22 @@ static int draw_menus (struct menu_entry *menu, size_t count, int index) {
     
     }
     
+    active = menu_index >= 0 && menu && count > 0;
+    
+    if (menu && count > 0 && menu_index == -1) {
+    
+        if (zaslon_clear_region (menu_active * 22, 5, 22, count * 7)) {
+            return 1;
+        }
+        
+        free (menu);
+        
+        menu = 0;
+        count = 0;
+    
+    }
+    
     child = running_children.data[running_children.length - 1];
-    active = index >= 0 && (size_t) index == 0 && menu && count > 0;
     
     if (zaslon_clear_region (0, 0, 22, 5) || zaslon_create_window_aligned (0, 0, 22, 5, active ? 0xFFFBFE : ZASLON_TRANSPARENT, active ? 0x1C1B1F : 0xDEDEDE, child->name, ZASLON_ALIGN_CENTER)) {
         return 1;
@@ -826,7 +1073,7 @@ static int draw_menus (struct menu_entry *menu, size_t count, int index) {
     
     if (menu && count > 0) {
     
-        int previous = -1, selected = (menu && count > 0) ? 0 : -1, ch, ret, result;
+        int ch, ret, result;
         pid_t pid = child->pid;
         
         for (i = 0; i < count; i++) {
@@ -837,19 +1084,23 @@ static int draw_menus (struct menu_entry *menu, size_t count, int index) {
         
         }
         
+        if (register_menu_hover (count)) {
+            return 1;
+        }
+        
         for (;;) {
         
-            if (previous >= 0) {
+            if (previous_item > 0) {
             
-                if (zaslon_clear_region (0, (previous * 7) + 5, 22, 7) || draw_menu_label (0, (previous * 7) + 5, 22, 7, 0x1C1B1F, 0xDEDEDE, menu[previous].name)) {
+                if (zaslon_clear_region (0, ((previous_item - 1) * 7) + 5, 22, 7) || draw_menu_label (0, ((previous_item - 1) * 7) + 5, 22, 7, 0x1C1B1F, 0xDEDEDE, menu[previous_item - 1].name)) {
                     return 1;
                 }
             
             }
             
-            if (selected >= 0) {
+            if (selected_item > 0) {
             
-                if (zaslon_clear_region (0, (selected * 7) + 5, 22, 7) || draw_menu_label (0, (selected * 7) + 5, 22, 7, 0x36343B, 0xE6E1E5, menu[selected].name)) {
+                if (zaslon_clear_region (0, ((selected_item - 1) * 7) + 5, 22, 7) || draw_menu_label (0, ((selected_item - 1) * 7) + 5, 22, 7, 0x36343B, 0xE6E1E5, menu[selected_item - 1].name)) {
                     return 1;
                 }
             
@@ -859,19 +1110,32 @@ static int draw_menus (struct menu_entry *menu, size_t count, int index) {
                 return 1;
             }
             
-            while ((ch = read_key ()) != EOF) {
+            while ((ch = read_key ()) >= 0 || ch == KEY_MENU_ACTIVATE) {
             
-                if (ch == '\n' || ch == '\r') {
+                if (ch == KEY_MENU_ACTIVATE || ch == '\n' || ch == '\r') {
                 
-                    if (zaslon_clear_region (0, 5, 22, count * 7) || draw_menus (0, 0, -1) || zaslon_show_windows ()) {
+                    if (ch == KEY_MENU_ACTIVATE) {
+                    
+                        selected_item = menu_click_item;
+                        menu_click_item = 0;
+                    
+                    }
+                
+                    if (selected_item == 0) {
+                        continue;
+                    }
+                    
+                    if (zaslon_clear_region (0, 5, 22, count * 7) || draw_menus (-1, 0) || zaslon_show_windows ()) {
                         return 1;
                     }
+                    
+                    menu_active = -1;
                     
                     if (!running_children.length || ((struct child_process *) running_children.data[running_children.length - 1])->pid != pid) {
                         return 0;
                     }
                     
-                    ret = zaslon_call_app_menu ((uint32_t) pid, (size_t) selected, &result);
+                    ret = zaslon_call_app_menu ((uint32_t) pid, selected_item - 1, &result);
                     
                     if (ret == ZASLON_MENU_NO_RESULT) {
                         return 0;
@@ -904,10 +1168,15 @@ static int draw_menus (struct menu_entry *menu, size_t count, int index) {
                     }
                     
                     if (!ready) {
-                        return (count > 0 && zaslon_clear_region (0, 5, 22, count * 7)) || draw_menus (0, 0, -1) || zaslon_show_windows ();
+                    
+                        int ret = draw_menus (-1, 0) || zaslon_show_windows ();
+                        menu_active = -1;
+                        
+                        return ret;
+                    
                     }
                     
-                    if ((ch = read_key ()) == EOF) {
+                    if ((ch = read_key ()) < 0) {
                         break;
                     }
                     
@@ -915,7 +1184,7 @@ static int draw_menus (struct menu_entry *menu, size_t count, int index) {
                         continue;
                     }
                     
-                    if ((ch = read_key ()) == EOF) {
+                    if ((ch = read_key ()) < 0) {
                         break;
                     }
                     
@@ -931,22 +1200,39 @@ static int draw_menus (struct menu_entry *menu, size_t count, int index) {
                     
                     }
                     
-                    if (ch == EOF) {
+                    if (ch < 0) {
                         break;
                     }
                     
-                    previous = selected;
+                    previous_item = selected_item;
                     
-                    if (ch == 'A' && selected > 0) {
+                    if (ch == 'A') {
                     
-                        selected--;
+                        if (selected_item > 0) {
+                            selected_item--;
+                        }
+                        
+                        if (selected_item == 0) {
+                            selected_item = count;
+                        }
+                        
                         break;
                     
                     }
                     
-                    if (ch == 'B' && selected >= 0 && (size_t) selected + 1 < count) {
+                    if (ch == 'B') {
                     
-                        selected++;
+                        if (selected_item >= 0 && selected_item < count) {
+                        
+                            selected_item++;
+                            break;
+                        
+                        }
+                        
+                        if (selected_item == count) {
+                            selected_item = 1;
+                        }
+                        
                         break;
                     
                     }
@@ -955,8 +1241,21 @@ static int draw_menus (struct menu_entry *menu, size_t count, int index) {
             
             }
             
-            if (ch == EOF) {
-                return 1;
+            if (ch == KEY_MENU_ACTIVATE) {
+                continue;
+            }
+            
+            if (ch == KEY_MENU_SELECTION) {
+            
+                previous_item = selected_item;
+                selected_item = menu_hover_item;
+                
+                continue;
+            
+            }
+            
+            if (ch < 0) {
+                return ch == EOF;
             }
         
         }
@@ -969,9 +1268,6 @@ static int draw_menus (struct menu_entry *menu, size_t count, int index) {
 
 int main (int argc, char **argv) {
 
-    struct menu_entry *menu;
-    size_t count;
-    
     struct child_process *child;
     int ret = 0, ch;
     
@@ -995,7 +1291,7 @@ int main (int argc, char **argv) {
     
     }
     
-    if (draw_menus (0, 0, -1)) {
+    if (draw_menus (-1, 0)) {
     
         ret = 1;
         goto finish;
@@ -1085,6 +1381,8 @@ int main (int argc, char **argv) {
                     
                     }
                     
+                    menu_active = 0;
+                    
                     if (running_children.length > 0) {
                     
                         child = (struct child_process *) running_children.data[running_children.length - 1];
@@ -1095,13 +1393,10 @@ int main (int argc, char **argv) {
                             goto finish;
                         
                         }
-                        
-                        ret = draw_menus (menu, count, 0);
-                        free (menu);
                     
-                    } else {
-                        ret = draw_menus (0, 0, 0);
                     }
+                    
+                    ret = draw_menus (0, 1) || zaslon_show_windows ();
                     
                     if (zaslon_grab_input (0) || ret) {
                     

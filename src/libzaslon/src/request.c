@@ -643,6 +643,14 @@ int zaslon_request_data (uintptr_t *data, size_t count, const void *buffer, size
     
     }
     
+    if ((count == 6 || count == 7) && data[0] == ZASLON_REGISTER_CLICK && zaslon_pending_size) {
+    
+        if ((ret = zaslon_flush_requests ())) {
+            return ret;
+        }
+    
+    }
+    
     if (count == 3 && data[0] == ZASLON_GET_PIXEL_ASPECT) {
         return zaslon_send_request (data, count, buffer, size, 3);
     }
