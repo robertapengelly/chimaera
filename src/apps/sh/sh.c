@@ -4394,8 +4394,8 @@ static int process_command (const char *command) {
     
     memset (&parser, 0, sizeof (parser));
     parser.p = shell_input;
-    shell_next_token (&parser);
     
+    shell_next_token (&parser);
     node = shell_parse_list (&parser, 0);
     
     if (parser.result == SHELL_PARSE_MORE) {
@@ -4414,6 +4414,7 @@ static int process_command (const char *command) {
         }
         
         fprintf (stderr, "syntax error near '%.*s'\n", (int) (parser.end - parser.start), parser.start);
+        
         shell_reset_input ();
         shell_status = 2;
         
