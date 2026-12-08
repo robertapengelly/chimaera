@@ -49,6 +49,8 @@ struct exec {
 #define     OP_AND                      15
 #define     OP_OR                       16
 #define     OP_XDEV                     17
+#define     OP_MINDEPTH                 18
+#define     OP_MAXDEPTH                 19
 
 struct oper {
 
@@ -74,6 +76,8 @@ struct oper {
     {   "a",        OP_AND      },
     {   "o",        OP_OR       },
     {   "xdev",     OP_XDEV     },
+    {   "mindepth", OP_MINDEPTH },
+    {   "maxdepth", OP_MAXDEPTH },
     {   0,          0           }
 
 };
@@ -121,6 +125,8 @@ static time_t current_time;
 
 static int implicit_print = 1;
 static uint64_t devnr = 0;
+
+static size_t min_depth = 0, max_depth = SIZE_MAX;
 
 static void nonfatal (char *s1, char *s2) {
     printf ("%s: %s%s\n", prog, s1, s2);
@@ -320,6 +326,29 @@ static void checkarg (char *arg) {
 
 }
 
+static size_t depth_number (char *s) {
+
+    size_t depth = 0;
+    checkarg (s);
+    
+    if (!*s) {
+        fatal ("syntax error: illegal depth", "");
+    }
+    
+    for (; *s; s++) {
+    
+        if (*s < '0' || *s > '9' || depth > (SIZE_MAX - (size_t) (*s - '0')) / 10) {
+            fatal ("syntax error: illegal depth", "");
+        }
+        
+        depth = depth * 10 + (size_t) (*s - '0');
+    
+    }
+    
+    return depth;
+
+}
+
 static struct node *simple (int t) {
 
     struct node *p = newnode (t);
@@ -450,6 +479,16 @@ static struct node *simple (int t) {
         case OP_XDEV:
         
             xdev_flag = 1;
+            break;
+        
+        case OP_MINDEPTH:
+        
+            min_depth = depth_number (*++ipp);
+            break;
+        
+        case OP_MAXDEPTH:
+        
+            max_depth = depth_number (*++ipp);
             break;
         
         case OP_PRINT:
@@ -794,7 +833,7 @@ static int check (const char *path, struct stat *stbuf, struct node *n, const ch
             printf ("%s\n", path);
             return 1;
         
-        case OP_XDEV:
+        case OP_XDEV:   case OP_MINDEPTH:   case OP_MAXDEPTH:
         
             return 1;
     
@@ -804,7 +843,7 @@ static int check (const char *path, struct stat *stbuf, struct node *n, const ch
 
 }
 
-static void find (const char *path, struct node *pred, const char *last) {
+static void find (const char *path, struct node *pred, const char *last, size_t depth) {
 
     char spath[PLEN] = { 0 };
     
@@ -855,9 +894,11 @@ static void find (const char *path, struct node *pred, const char *last) {
     
     }
     
-    check (spath, &stbuf, pred, last);
+    if (depth >= min_depth) {
+        check (spath, &stbuf, pred, last);
+    }
     
-    if ((stbuf.st_mode & S_IFMT) == S_IFDIR) {
+    if (depth < max_depth && (stbuf.st_mode & S_IFMT) == S_IFDIR) {
     
         if (!(dir = opendir (spath))) {
         
@@ -875,7 +916,7 @@ static void find (const char *path, struct node *pred, const char *last) {
             }
             
             strcpy (send, de->d_name);
-            find (spath, pred, de->d_name);
+            find (spath, pred, de->d_name, depth + 1);
         
         }
         
@@ -943,7 +984,7 @@ int main (int argc, char **argv) {
             xdev_flag = 2;
         }
         
-        find (path_list[i], pred, "");
+        find (path_list[i], pred, "", 0);
     
     }
     
