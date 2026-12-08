@@ -179,17 +179,27 @@ void parse_args (int argc, char **argv, int optind) {
     
         r = argv[optind++];
         
-        if (r[0] != '-' || r[1] == '\0') {
+        if (state->args) {
         
-            if (state->args) {
-            
-                dynarray_add (&state->args, &state->nb_args, xstrdup (r));
-                continue;
-            
-            }
+            dynarray_add (&state->args, &state->nb_args, xstrdup (r));
+            continue;
+        
+        }
+        
+        if (state->files || r[0] != '-' || r[1] == '\0') {
             
             dynarray_add (&state->files, &state->nb_files, xstrdup (r));
             continue;
+        
+        }
+        
+        if (!strcmp (r, "--")) {
+        
+            while (optind < argc) {
+                dynarray_add (&state->files, &state->nb_files, xstrdup (argv[optind++]));
+            }
+            
+            break;
         
         }
         
@@ -231,13 +241,6 @@ void parse_args (int argc, char **argv, int optind) {
             }
             
             break;
-        
-        }
-        
-        if (state->args) {
-        
-            dynarray_add (&state->args, &state->nb_args, xstrdup (r));
-            continue;
         
         }
         

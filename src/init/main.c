@@ -82,9 +82,10 @@ int main (int argc, char **argv) {
             
                 char *argv[2] = { "/usr/bin/startx", NULL };
                 
-                if (setenv ("HOME", "/", 0) || setenv ("PATH", "/bin:/sbin:/usr/bin", 0) || setenv ("USER", "root", 0)) {
-                    // Not sure if we need error handling??
-                }
+                setenv ("HOME", "/", 0);
+                setenv ("PATH", "/bin:/sbin:/usr/bin", 0);
+                setenv ("SHELL", "/bin/sh", 0);
+                setenv ("USER", "root", 0);
                 
                 execve (argv[0], argv, __environ);
                 
@@ -103,9 +104,10 @@ int main (int argc, char **argv) {
         
             char *argv[2] = { "/bin/sh", NULL };
             
-            if (setenv ("HOME", "/", 0) || setenv ("PATH", "/bin:/sbin:/usr/bin", 0) || setenv ("USER", "root", 0)) {
-                // Not sure if we need error handling??
-            }
+            setenv ("HOME", "/", 0);
+            setenv ("PATH", "/bin:/sbin:/usr/bin", 0);
+            setenv ("SHELL", "/bin/sh", 0);
+            setenv ("USER", "root", 0);
             
             execve (argv[0], argv, __environ);
             

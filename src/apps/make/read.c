@@ -80,6 +80,16 @@ static long read_line (struct linebuf *lbuf) {
         
         lines_read++;
         
+        if (offset >= 2 && p[-1] == '\n' && p[-2] == '\r') {
+        
+            p[-2] = '\n';
+            p[-1] = '\0';
+            
+            p--;
+            offset--;
+        
+        }
+        
         if (offset >= 2) {
         
             if (p[-1] == '\n' && p[-2] != '\\') {

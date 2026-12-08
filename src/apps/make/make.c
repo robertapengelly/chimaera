@@ -123,6 +123,7 @@ static int pipe_command (const char *filename, unsigned long line_no, char *inpu
                 
                 argv[1] = "-c";
                 argv[2] = input;
+                
                 argc = 3;
             
             } else {
@@ -138,6 +139,7 @@ static int pipe_command (const char *filename, unsigned long line_no, char *inpu
                 }
                 
                 argv[1] = ptr + i;
+                
                 argc = 1;
                 quote = 0;
                 
@@ -913,7 +915,7 @@ int main (int argc, char **argv) {
     
     if (argc && *argv) {
     
-        char *p;
+        const char *p;
         program_name = *argv;
         
         if ((p = strrchr (program_name, '/')) || (p = strrchr (program_name, '\\'))) {
@@ -960,6 +962,7 @@ int main (int argc, char **argv) {
         }
         
         argv[1] = ptr + i;
+        
         argc = 1;
         quote = 0;
         

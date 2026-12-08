@@ -1028,6 +1028,18 @@ void editor_run (void) {
         
         }
         
+        if (ch == '\t') {
+        
+            int count = 4 - (g_editor.cx % 4);
+            
+            while (count--) {
+                editor_insert_char (' ');
+            }
+            
+            goto _update;
+        
+        }
+        
         if (ch < 0x20 || ch > 0x7F) {
             continue;
         }

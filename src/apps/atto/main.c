@@ -79,7 +79,7 @@ static void restore_terminal_input (void) {
 /******************************************************************************
  * @function        strip_line_endings
  *****************************************************************************/
-static void strip_line_endings (const char *line, ssize_t *linelen) {
+static void strip_line_endings (const char *line, unsigned long *linelen) {
 
     while (*linelen > 0 && (line[*linelen - 1] == '\n' || line[*linelen - 1] == '\r')) {
         (*linelen)--;
@@ -142,6 +142,7 @@ int main (int argc, char **argv) {
         for (i = 1; i < argc; i++) {
         
             FILE *fp;
+            int ret;
             
             char *line, *line_end, *real_line;
             unsigned long real_line_len;
@@ -153,13 +154,23 @@ int main (int argc, char **argv) {
             
             if (access (argv[i], F_OK) == 0) {
             
+                editor_init ();
+                
+                g_editor.screen_cols = screen_cols;
+                g_editor.screen_rows = screen_rows;
+                
                 if (!(fp = fopen (argv[i], "r"))) {
                     return 1;
                 }
                 
-                load_line_internal_data = load_line_create_internal_data (&new_line_number);
+                if (!(load_line_internal_data = load_line_create_internal_data (&new_line_number))) {
                 
-                while (!load_line (&line, &line_end, &real_line, &real_line_len, &newlines, fp, &load_line_internal_data)) {
+                    fclose (fp);
+                    return 1;
+                
+                }
+                
+                while (!(ret = load_line (&line, &line_end, &real_line, &real_line_len, &newlines, fp, &load_line_internal_data))) {
                 
                     strip_line_endings (real_line, &real_line_len);
                     editor_insert_row (g_editor.numrows, real_line, real_line_len);
@@ -168,6 +179,22 @@ int main (int argc, char **argv) {
                 
                 load_line_destroy_internal_data (load_line_internal_data);
                 fclose (fp);
+                
+                if (ret != 1) {
+                    return 1;
+                }
+                
+                if (g_editor.filename) {
+                    free (g_editor.filename);
+                }
+                
+                g_editor.filename = strdup (argv[i]);
+                g_editor.dirty = 0;
+                
+                display_refresh_screen ();
+                editor_run ();
+                
+                continue;
             
             }
             
