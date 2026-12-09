@@ -132,12 +132,22 @@ static void framebuffer_scroll (console_t *console) {
     uint32_t x;
     uint32_t y;
     
-    uint8_t *base;
+    uint8_t *base = console->buffer;
+    
+    if (!base) {
+    
+        if (!console->active) {
+            return;
+        }
+        
+        base = (uint8_t *) (uintptr_t) framebuffer.address;
+    
+    }
     
     for (y = 0; y < console->usable_height - FONT_HEIGHT; ++y) {
     
-        destination = (uint32_t *) (console->buffer + ((size_t) y * framebuffer.pitch));
-        source = (uint32_t *) (console->buffer + ((size_t) y * framebuffer.pitch) + offset);
+        destination = (uint32_t *) (base + ((size_t) y * framebuffer.pitch));
+        source = (uint32_t *) (base + ((size_t) y * framebuffer.pitch) + offset);
         
         for (x = 0; x < framebuffer.width; ++x) {
             destination[x] = source[x];
@@ -147,7 +157,7 @@ static void framebuffer_scroll (console_t *console) {
     
     for (y = console->usable_height - FONT_HEIGHT; y < console->usable_height; ++y) {
     
-        destination = (uint32_t *) (console->buffer + ((size_t) y * framebuffer.pitch));
+        destination = (uint32_t *) (base + ((size_t) y * framebuffer.pitch));
         
         for (x = 0; x < framebuffer.width; ++x) {
             destination[x] = console->background;
@@ -155,7 +165,7 @@ static void framebuffer_scroll (console_t *console) {
     
     }
     
-    if (console->active) {
+    if (console->active && console->buffer) {
     
         base = (uint8_t *) (uintptr_t) framebuffer.address;
         
@@ -355,7 +365,7 @@ static void framebuffer_refresh (console_t *console) {
     uint8_t *source, *destination;
     size_t i;
     
-    if (console->active) {
+    if (console->active && console->buffer) {
     
         source = (uint8_t *) (uintptr_t) console->buffer;
         destination = (uint8_t *) (uintptr_t) framebuffer.address;

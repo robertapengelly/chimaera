@@ -1,7 +1,7 @@
 #******************************************************************************
 # @file             Makefile.unix
 #******************************************************************************
-TARGETS             :=  utils boot dlls libc corazon modules init libttf libpng libzaslon apps
+TARGETS             :=  utils boot dlls libc corazon setup modules init libttf libpng libzaslon apps
 
 OBJDIR              ?=  $(CURDIR)
 SRCDIR              ?=  $(CURDIR)
@@ -25,107 +25,125 @@ clean:
 
 	for f in `find . -name '*.log'`; do if [ -f $$f ]; then rm -rf $$f; fi; done
 
+	if [ -f system.chz ]; then rm -rf system.chz; fi
+	if [ -d base ]; then rm -rf base; fi
+
+system.chz: all
+
+	if [ ! -d "base" ]; then mkdir -p "base"; fi
+
 ifeq ($(ARCH),AMD64)
-amd64/chimaera.img: all
+	if [ ! -d "base/efi" ]; then mkdir -p "base/efi"; fi
+	if [ ! -d "base/efi/boot" ]; then mkdir -p "base/efi/boot"; fi
+
+	cp boot/kaishi/core/bootx64.efi base/efi/boot/bootx64.efi
+	cp boot/kaishi/core/kaishi.sys base/kaishi
 else
-i386/chimaera.img: all
+	if [ ! -d "base/efi" ]; then mkdir -p "base/efi"; fi
+	if [ ! -d "base/efi/boot" ]; then mkdir -p "base/efi/boot"; fi
+
+	cp boot/kaishi/core/bootia32.efi base/efi/boot/bootia32.efi
+	cp boot/kaishi/core/kaishi.sys base/kaishi
 endif
 
-	if [ ! -d $(patsubst %/, %, $(dir $@)) ]; then mkdir -p $(patsubst %/, %, $(dir $@)); fi
-	if [ -f $@ ]; then rm -rf $@; fi
+	if [ ! -d "base/boot" ]; then mkdir -p "base/boot"; fi
+	cp corazon/corazon.exe base/corazon
+
+	echo "default chimaera" > base/boot/kaishi.cfg
+	echo "timeout 0" >> base/boot/kaishi.cfg
+
+	echo "menuentry chimaera" >> base/boot/kaishi.cfg
+
+	echo "    title \"Chimaera OS\"" >> base/boot/kaishi.cfg
+	echo "    module /modules/armv7.mod" >> base/boot/kaishi.cfg
+	echo "    module /modules/axe.mod" >> base/boot/kaishi.cfg
+	echo "    module /modules/msdos.mod" >> base/boot/kaishi.cfg
+	echo "    module /modules/pe.mod" >> base/boot/kaishi.cfg
+	echo "    module /modules/shell.mod" >> base/boot/kaishi.cfg
+	echo "    kernel /corazon" >> base/boot/kaishi.cfg
+
+	if [ ! -d "base/modules" ]; then mkdir -p "base/modules"; fi
+
+	cp modules/axe/axe.mod base/modules/axe.mod
+	cp modules/pe/pe.mod base/modules/pe.mod
+	cp modules/msdos/msdos.mod base/modules/msdos.mod
+	cp modules/armv7/armv7.mod base/modules/armv7.mod
+	cp modules/shell/shell.mod base/modules/shell.mod
+	cp modules/zaslon/zaslon.mod base/modules/zaslon.mod
+	cp modules/ttf/ttf.mod base/modules/ttf.mod
+
+	if [ ! -d "base/bin" ]; then mkdir -p "base/bin"; fi
+
+	cp apps/echo/echo base/bin/echo
+	cp apps/sh/sh base/bin/sh
+	cp apps/cat/cat base/bin/cat
+	cp apps/date/date base/bin/date
+	cp apps/ls/ls base/bin/ls
+	cp apps/dir/dir base/bin/dir
+	cp apps/pwd/pwd base/bin/pwd
+	cp apps/clear/clear base/bin/clear
+	cp apps/touch/touch base/bin/touch
+	cp apps/mkdir/mkdir base/bin/mkdir
+	cp apps/rm/rm base/bin/rm
+	cp apps/rmdir/rmdir base/bin/rmdir
+	cp apps/tar/tar base/bin/tar
+	cp apps/cp/cp base/bin/cp
+	cp apps/mv/mv base/bin/mv
+
+	if [ ! -d "base/sbin" ]; then mkdir -p "base/sbin"; fi
+
+	cp init/init base/sbin/init
+#	cp apps/w32test/w32test.exe ::/sbin/w32test.exe
+
+	if [ ! -d "base/usr" ]; then mkdir -p "base/usr"; fi
+	if [ ! -d "base/usr/bin" ]; then mkdir -p "base/usr/bin"; fi
+	if [ ! -d "base/usr/share" ]; then mkdir -p "base/usr/share"; fi
+	if [ ! -d "base/usr/share/applications" ]; then mkdir -p "base/usr/share/applications"; fi
+	if [ ! -d "base/usr/share/fonts" ]; then mkdir -p "base/usr/share/fonts"; fi
+	if [ ! -d "base/usr/share/fonts/truetype" ]; then mkdir -p "base/usr/share/fonts/truetype"; fi
+	if [ ! -d "base/usr/share/icons" ]; then mkdir -p "base/usr/share/icons"; fi
+
+	cp apps/atto/atto base/usr/bin/atto
+	cp apps/which/which base/usr/bin/which
+	cp apps/unzip/unzip base/usr/bin/unzip
+	cp apps/wc/wc base/usr/bin/wc
+	cp apps/asztali/asztali base/usr/bin/asztali
+	cp apps/terminal/terminal base/usr/bin/terminal
+	cp apps/ikaye/ikaye base/usr/bin/ikaye
+	cp apps/startx/startx base/usr/bin/startx
+	cp apps/more/more base/usr/bin/more
+	cp apps/printenv/printenv base/usr/bin/printenv
+	cp apps/env/env base/usr/bin/env
+	cp apps/make/make base/usr/bin/make
+	cp apps/ar/ar base/usr/bin/ar
+	cp apps/find/find base/usr/bin/find
+
+	cp $(SRCDIR)/base/usr/share/applications/atto.desktop base/usr/share/applications/atto.desktop
+#	utils/dosfstools/mcopy -i $@ $(SRCDIR)/base/usr/share/applications/ikaye.desktop base/usr/share/applications/ikaye.desktop
+	cp $(SRCDIR)/base/usr/share/applications/terminal.desktop base/usr/share/applications/terminal.desktop
+
+#	cp $(SRCDIR)/base/usr/share/icons/start.png base/usr/share/icons/start.png
+	cp $(SRCDIR)/base/usr/share/fonts/truetype/CourierPrime.ttf base/usr/share/fonts/truetype/CourierPrime.ttf
 
 ifeq ($(ARCH),AMD64)
-	utils/dosfstools/mkdosfs --boot boot/kaishi/boot/fat12.bin --sectors 5760 -F 12 -n "CHIMAERA OS" $@
-	utils/dosfstools/mmd -i $@ /efi /efi/boot
+	if [ ! -d "base/nt" ]; then mkdir -p "base/nt"; fi
+	if [ ! -d "base/nt/System32" ]; then mkdir -p "base/nt/System32"; fi
+	if [ ! -d "base/nt/SysWOW64" ]; then mkdir -p "base/nt/SysWOW64"; fi
 
-	utils/dosfstools/mcopy -i $@ boot/kaishi/core/bootx64.efi ::/efi/boot/
-	utils/dosfstools/mcopy -i $@ boot/kaishi/core/kaishi.sys ::kaishi
+	cp dlls/kernel32/amd64/kernel32.dll base/nt/System32/kernel32.dll
+	cp dlls/msvcrt/amd64/msvcrt.dll base/nt/System32/msvcrt.dll
+	cp dlls/ntdll/amd64/ntdll.dll base/nt/System32/ntdll.dll
+
+	cp dlls/kernel32/i386/kernel32.dll base/nt/SysWOW64/kernel32.dll
+	cp dlls/msvcrt/i386/msvcrt.dll base/nt/SysWOW64/msvcrt.dll
+	cp dlls/ntdll/i386/ntdll.dll base/nt/SysWOW64/ntdll.dll
 else
-	utils/dosfstools/mkdosfs --boot boot/kaishi/boot/fat12.bin --sectors 5760 -F 12 -n "CHIMAERA OS" $@
-	utils/dosfstools/mmd -i $@ /efi /efi/boot
+	if [ ! -d "base/nt" ]; then mkdir -p "base/nt"; fi
+	if [ ! -d "base/nt/System32" ]; then mkdir -p "base/nt/System32"; fi
 
-	utils/dosfstools/mcopy -i $@ boot/kaishi/core/bootia32.efi ::/efi/boot/
-	utils/dosfstools/mcopy -i $@ boot/kaishi/core/kaishi.sys ::kaishi
-endif
-
-	utils/dosfstools/mmd -i $@ boot
-
-	utils/dosfstools/mcopy -i $@ $(SRCDIR)/boot/kaishi/kaishi.cfg ::/boot/kaishi.cfg
-	utils/dosfstools/mcopy -i $@ corazon/corazon.exe ::/boot/corazon
-
-	utils/dosfstools/mmd -i $@ modules
-
-	utils/dosfstools/mcopy -i $@ modules/axe/axe.mod ::/modules/axe.mod
-	utils/dosfstools/mcopy -i $@ modules/pe/pe.mod ::/modules/pe.mod
-	utils/dosfstools/mcopy -i $@ modules/msdos/msdos.mod ::/modules/msdos.mod
-	utils/dosfstools/mcopy -i $@ modules/armv7/armv7.mod ::/modules/armv7.mod
-	utils/dosfstools/mcopy -i $@ modules/shell/shell.mod ::/modules/shell.mod
-	utils/dosfstools/mcopy -i $@ modules/zaslon/zaslon.mod ::/modules/zaslon.mod
-	utils/dosfstools/mcopy -i $@ modules/ttf/ttf.mod ::/modules/ttf.mod
-
-	utils/dosfstools/mmd -i $@ /sbin
-
-	utils/dosfstools/mcopy -i $@ init/init ::/sbin/init
-	utils/dosfstools/mcopy -i $@ apps/w32test/w32test.exe ::/sbin/w32test.exe
-
-	utils/dosfstools/mmd -i $@ /bin
-
-	utils/dosfstools/mcopy -i $@ apps/echo/echo ::/bin/echo
-	utils/dosfstools/mcopy -i $@ apps/sh/sh ::/bin/sh
-	utils/dosfstools/mcopy -i $@ apps/cat/cat ::/bin/cat
-	utils/dosfstools/mcopy -i $@ apps/date/date ::/bin/date
-	utils/dosfstools/mcopy -i $@ apps/ls/ls ::/bin/ls
-	utils/dosfstools/mcopy -i $@ apps/dir/dir ::/bin/dir
-	utils/dosfstools/mcopy -i $@ apps/pwd/pwd ::/bin/pwd
-	utils/dosfstools/mcopy -i $@ apps/clear/clear ::/bin/clear
-	utils/dosfstools/mcopy -i $@ apps/touch/touch ::/bin/touch
-	utils/dosfstools/mcopy -i $@ apps/mkdir/mkdir ::/bin/mkdir
-	utils/dosfstools/mcopy -i $@ apps/rm/rm ::/bin/rm
-	utils/dosfstools/mcopy -i $@ apps/rmdir/rmdir ::/bin/rmdir
-	utils/dosfstools/mcopy -i $@ apps/tar/tar ::/bin/tar
-	utils/dosfstools/mcopy -i $@ apps/cp/cp ::/bin/cp
-	utils/dosfstools/mcopy -i $@ apps/mv/mv ::/bin/mv
-
-	utils/dosfstools/mmd -i $@ /usr /usr/bin /usr/share /usr/share/applications /usr/share/fonts /usr/share/icons /usr/share/fonts/truetype
-
-	utils/dosfstools/mcopy -i $@ apps/atto/atto ::/usr/bin/atto
-	utils/dosfstools/mcopy -i $@ apps/which/which ::/usr/bin/which
-	utils/dosfstools/mcopy -i $@ apps/unzip/unzip ::/usr/bin/unzip
-	utils/dosfstools/mcopy -i $@ apps/wc/wc ::/usr/bin/wc
-	utils/dosfstools/mcopy -i $@ apps/asztali/asztali ::/usr/bin/asztali
-	utils/dosfstools/mcopy -i $@ apps/terminal/terminal ::/usr/bin/terminal
-#	utils/dosfstools/mcopy -i $@ apps/ikaye/ikaye ::/usr/bin/ikaye
-	utils/dosfstools/mcopy -i $@ apps/startx/startx ::/usr/bin/startx
-	utils/dosfstools/mcopy -i $@ apps/more/more ::/usr/bin/more
-	utils/dosfstools/mcopy -i $@ apps/printenv/printenv ::/usr/bin/printenv
-	utils/dosfstools/mcopy -i $@ apps/env/env ::/usr/bin/env
-	utils/dosfstools/mcopy -i $@ apps/make/make ::/usr/bin/make
-	utils/dosfstools/mcopy -i $@ apps/ar/ar ::/usr/bin/ar
-	utils/dosfstools/mcopy -i $@ apps/find/find ::/usr/bin/find
-
-	utils/dosfstools/mcopy -i $@ $(SRCDIR)/base/usr/share/applications/atto.desktop ::/usr/share/applications/atto.desktop
-#	utils/dosfstools/mcopy -i $@ $(SRCDIR)/base/usr/share/applications/ikaye.desktop ::/usr/share/applications/ikaye.desktop
-	utils/dosfstools/mcopy -i $@ $(SRCDIR)/base/usr/share/applications/terminal.desktop ::/usr/share/applications/terminal.desktop
-
-	utils/dosfstools/mcopy -i $@ $(SRCDIR)/base/usr/share/icons/start.png ::/usr/share/icons/start.png
-	utils/dosfstools/mcopy -i $@ $(SRCDIR)/base/usr/share/fonts/truetype/CourierPrime.ttf ::/usr/share/fonts/truetype/CourierPrime.ttf
-
-ifeq ($(ARCH),AMD64)
-	utils/dosfstools/mmd -i $@ /nt /nt/System32 /nt/SysWOW64
-
-	utils/dosfstools/mcopy -i $@ dlls/kernel32/amd64/kernel32.dll ::/nt/System32/kernel32.dll
-	utils/dosfstools/mcopy -i $@ dlls/msvcrt/amd64/msvcrt.dll ::/nt/System32/msvcrt.dll
-	utils/dosfstools/mcopy -i $@ dlls/ntdll/amd64/ntdll.dll ::/nt/System32/ntdll.dll
-
-	utils/dosfstools/mcopy -i $@ dlls/kernel32/i386/kernel32.dll ::/nt/SysWOW64/kernel32.dll
-	utils/dosfstools/mcopy -i $@ dlls/msvcrt/i386/msvcrt.dll ::/nt/SysWOW64/msvcrt.dll
-	utils/dosfstools/mcopy -i $@ dlls/ntdll/i386/ntdll.dll ::/nt/SysWOW64/ntdll.dll
-else
-	utils/dosfstools/mmd -i $@ /nt /nt/System32
-
-	utils/dosfstools/mcopy -i $@ dlls/kernel32/i386/kernel32.dll ::/nt/System32/kernel32.dll
-	utils/dosfstools/mcopy -i $@ dlls/msvcrt/i386/msvcrt.dll ::/nt/System32/msvcrt.dll
-	utils/dosfstools/mcopy -i $@ dlls/ntdll/i386/ntdll.dll ::/nt/System32/ntdll.dll
+	cp dlls/kernel32/i386/kernel32.dll base/nt/System32/kernel32.dll
+	cp dlls/msvcrt/i386/msvcrt.dll base/nt/System32/msvcrt.dll
+	cp dlls/ntdll/i386/ntdll.dll base/nt/System32/ntdll.dll
 endif
 
 #	for i in {1..108}; do utils/dosfstools/mmd -i $@ `printf "abc_%04d.txt" $$i`; done
@@ -135,10 +153,38 @@ endif
 #	utils/dosfstools/mcopy -i $@ $(SRCDIR)/armv7/bash ::
 #	utils/dosfstools/mcopy -i $@ $(SRCDIR)/../README.md ::
 
+	utils/mkarchive/mkarchive base $@
+
 ifeq ($(ARCH),AMD64)
-amd64/chimaera.vhd: all
+amd64/chimaera.img: system.chz
 else
-i386/chimaera.vhd: all
+i386/chimaera.img: system.chz
+endif
+
+	if [ ! -d $(patsubst %/, %, $(dir $@)) ]; then mkdir -p $(patsubst %/, %, $(dir $@)); fi
+	if [ -f $@ ]; then rm -rf $@; fi
+
+	utils/dosfstools/mkdosfs --boot boot/kaishi/boot/fat12.bin --sectors 2880 -F 12 -n "CHIMAERA OS" $@
+	utils/dosfstools/mmd -i $@ /efi /efi/boot
+
+ifeq ($(ARCH),AMD64)
+	utils/dosfstools/mcopy -i $@ boot/kaishi/core/bootx64.efi ::/efi/boot/
+	utils/dosfstools/mcopy -i $@ boot/kaishi/core/kaishi.sys ::kaishi
+else
+	utils/dosfstools/mcopy -i $@ boot/kaishi/core/bootia32.efi ::/efi/boot/
+	utils/dosfstools/mcopy -i $@ boot/kaishi/core/kaishi.sys ::kaishi
+endif
+
+	utils/dosfstools/mmd -i $@ boot
+
+	utils/dosfstools/mcopy -i $@ $(SRCDIR)/boot/kaishi/kaishi.cfg ::/boot/kaishi.cfg
+	utils/dosfstools/mcopy -i $@ setup/setup.exe ::/setup
+	utils/dosfstools/mcopy -i $@ system.chz ::/system.chz
+
+ifeq ($(ARCH),AMD64)
+amd64/chimaera.vhd: system.chz
+else
+i386/chimaera.vhd: system.chz
 endif
 
 	if [ ! -d $(patsubst %/, %, $(dir $@)) ]; then mkdir -p $(patsubst %/, %, $(dir $@)); fi
@@ -165,84 +211,8 @@ endif
 	utils/dosfstools/mmd -i $@ --offset 17 boot
 
 	utils/dosfstools/mcopy -i $@ --offset 17 $(SRCDIR)/boot/kaishi/kaishi.cfg ::/boot/kaishi.cfg
-	utils/dosfstools/mcopy -i $@ --offset 17 corazon/corazon.exe ::/boot/corazon
-
-	utils/dosfstools/mmd -i $@ --offset 17 modules
-
-	utils/dosfstools/mcopy -i $@ --offset 17 modules/axe/axe.mod ::/modules/axe.mod
-	utils/dosfstools/mcopy -i $@ --offset 17 modules/pe/pe.mod ::/modules/pe.mod
-	utils/dosfstools/mcopy -i $@ --offset 17 modules/msdos/msdos.mod ::/modules/msdos.mod
-	utils/dosfstools/mcopy -i $@ --offset 17 modules/armv7/armv7.mod ::/modules/armv7.mod
-	utils/dosfstools/mcopy -i $@ --offset 17 modules/shell/shell.mod ::/modules/shell.mod
-	utils/dosfstools/mcopy -i $@ --offset 17 modules/zaslon/zaslon.mod ::/modules/zaslon.mod
-	utils/dosfstools/mcopy -i $@ --offset 17 modules/ttf/ttf.mod ::/modules/ttf.mod
-
-	utils/dosfstools/mmd -i $@ --offset 17 /sbin
-
-	utils/dosfstools/mcopy -i $@ --offset 17 init/init ::/sbin/init
-	utils/dosfstools/mcopy -i $@ --offset 17 apps/w32test/w32test.exe ::/sbin/w32test.exe
-
-	utils/dosfstools/mmd -i $@ --offset 17 /bin
-
-	utils/dosfstools/mcopy -i $@ --offset 17 apps/echo/echo ::/bin/echo
-	utils/dosfstools/mcopy -i $@ --offset 17 apps/sh/sh ::/bin/sh
-	utils/dosfstools/mcopy -i $@ --offset 17 apps/cat/cat ::/bin/cat
-	utils/dosfstools/mcopy -i $@ --offset 17 apps/date/date ::/bin/date
-	utils/dosfstools/mcopy -i $@ --offset 17 apps/ls/ls ::/bin/ls
-	utils/dosfstools/mcopy -i $@ --offset 17 apps/dir/dir ::/bin/dir
-	utils/dosfstools/mcopy -i $@ --offset 17 apps/pwd/pwd ::/bin/pwd
-	utils/dosfstools/mcopy -i $@ --offset 17 apps/clear/clear ::/bin/clear
-	utils/dosfstools/mcopy -i $@ --offset 17 apps/touch/touch ::/bin/touch
-	utils/dosfstools/mcopy -i $@ --offset 17 apps/mkdir/mkdir ::/bin/mkdir
-	utils/dosfstools/mcopy -i $@ --offset 17 apps/rm/rm ::/bin/rm
-	utils/dosfstools/mcopy -i $@ --offset 17 apps/rmdir/rmdir ::/bin/rmdir
-	utils/dosfstools/mcopy -i $@ --offset 17 apps/tar/tar ::/bin/tar
-	utils/dosfstools/mcopy -i $@ --offset 17 apps/cp/cp ::/bin/cp
-	utils/dosfstools/mcopy -i $@ --offset 17 apps/mv/mv ::/bin/mv
-
-	utils/dosfstools/mmd -i $@ --offset 17 /usr /usr/bin /usr/share /usr/share/applications /usr/share/fonts /usr/share/icons /usr/share/fonts/truetype
-
-	utils/dosfstools/mcopy -i $@ --offset 17 apps/atto/atto ::/usr/bin/atto
-	utils/dosfstools/mcopy -i $@ --offset 17 apps/which/which ::/usr/bin/which
-	utils/dosfstools/mcopy -i $@ --offset 17 apps/unzip/unzip ::/usr/bin/unzip
-	utils/dosfstools/mcopy -i $@ --offset 17 apps/wc/wc ::/usr/bin/wc
-	utils/dosfstools/mcopy -i $@ --offset 17 apps/asztali/asztali ::/usr/bin/asztali
-	utils/dosfstools/mcopy -i $@ --offset 17 apps/terminal/terminal ::/usr/bin/terminal
-#	utils/dosfstools/mcopy -i $@ --offset 17 apps/ikaye/ikaye ::/usr/bin/ikaye
-	utils/dosfstools/mcopy -i $@ --offset 17 apps/startx/startx ::/usr/bin/startx
-	utils/dosfstools/mcopy -i $@ --offset 17 apps/more/more ::/usr/bin/more
-	utils/dosfstools/mcopy -i $@ --offset 17 apps/printenv/printenv ::/usr/bin/printenv
-	utils/dosfstools/mcopy -i $@ --offset 17 apps/env/env ::/usr/bin/env
-	utils/dosfstools/mcopy -i $@ --offset 17 apps/make/make ::/usr/bin/make
-	utils/dosfstools/mcopy -i $@ --offset 17 apps/ar/ar ::/usr/bin/ar
-	utils/dosfstools/mcopy -i $@ --offset 17 apps/find/find ::/usr/bin/find
-
-	utils/dosfstools/mcopy -i $@ --offset 17 $(SRCDIR)/base/usr/share/applications/atto.desktop ::/usr/share/applications/atto.desktop
-#	utils/dosfstools/mcopy -i $@ --offset 17 $(SRCDIR)/base/usr/share/applications/ikaye.desktop ::/usr/share/applications/ikaye.desktop
-	utils/dosfstools/mcopy -i $@ --offset 17 $(SRCDIR)/base/usr/share/applications/terminal.desktop ::/usr/share/applications/terminal.desktop
-
-	utils/dosfstools/mcopy -i $@ --offset 17 $(SRCDIR)/base/usr/share/icons/start.png ::/usr/share/icons/start.png
-	utils/dosfstools/mcopy -i $@ --offset 17 $(SRCDIR)/base/usr/share/fonts/truetype/CourierPrime.ttf ::/usr/share/fonts/truetype/CourierPrime.ttf
-
-ifeq ($(ARCH),AMD64)
-	utils/dosfstools/mmd -i $@ --offset 17 /nt /nt/System32 /nt/SysWOW64
-
-	utils/dosfstools/mcopy -i $@ --offset 17 dlls/kernel32/amd64/kernel32.dll ::/nt/System32/kernel32.dll
-	utils/dosfstools/mcopy -i $@ --offset 17 dlls/msvcrt/amd64/msvcrt.dll ::/nt/System32/msvcrt.dll
-	utils/dosfstools/mcopy -i $@ --offset 17 dlls/ntdll/amd64/ntdll.dll ::/nt/System32/ntdll.dll
-
-	utils/dosfstools/mcopy -i $@ --offset 17 dlls/kernel32/i386/kernel32.dll ::/nt/SysWOW64/kernel32.dll
-	utils/dosfstools/mcopy -i $@ --offset 17 dlls/msvcrt/i386/msvcrt.dll ::/nt/SysWOW64/msvcrt.dll
-	utils/dosfstools/mcopy -i $@ --offset 17 dlls/ntdll/i386/ntdll.dll ::/nt/SysWOW64/ntdll.dll
-else
-	utils/dosfstools/mmd -i $@ --offset 17 /nt /nt/System32
-
-	utils/dosfstools/mcopy -i $@ --offset 17 dlls/kernel32/i386/kernel32.dll ::/nt/System32/kernel32.dll
-	utils/dosfstools/mcopy -i $@ --offset 17 dlls/msvcrt/i386/msvcrt.dll ::/nt/System32/msvcrt.dll
-	utils/dosfstools/mcopy -i $@ --offset 17 dlls/ntdll/i386/ntdll.dll ::/nt/System32/ntdll.dll
-endif
-
-#	for i in {1..108}; do utils/dosfstools/mmd -i $@ --offset 17 `printf "abc_%04d.txt" $$i`; done
+	utils/dosfstools/mcopy -i $@ --offset 17 setup/setup.exe ::/setup
+	utils/dosfstools/mcopy -i $@ --offset 17 system.chz ::/system.chz
 
 ifeq ($(ARCH),AMD64)
 run-qemu: amd64/chimaera.img amd64/chimaera.vhd

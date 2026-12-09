@@ -246,7 +246,7 @@ void kmain (struct boot_info *info) {
 #if     defined (__AMD64__)
     physical_mem = (uint64_t) info_copy.mem_upper * 1024;
     
-    minimum_mem  =   64;
+    minimum_mem  =   63;
     minimum_mem *= 1024;
     minimum_mem *= 1024;
     

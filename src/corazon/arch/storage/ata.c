@@ -12,6 +12,7 @@
 
 static int ata_irq_installed = 0;
 static int ata_ioapic_routed[2] = { 0 };
+static int ata_flush_cache_supported[4] = { 0 };
 
 static volatile uint32_t ata_irq_counter[2] = { 0 };
 
@@ -518,21 +519,24 @@ static int ata_perform_read (struct ata_port_info *port, int lba48, size_t count
 int ata_identify (int channel, uint16_t *output) {
 
     struct ata_regs regs;
+    int slave, i;
     
     uint8_t lbamid, lbahi, status;
     int count = 256, type = 2;
     
     uintptr_t flags = save_interrupts ();
-    int slave, i;
+    uint16_t *buf = output;
     
     __asm__ __volatile__ ("cli");
     
-    if (!(ata_get_reg_ports (channel, &regs) && ata_is_slave (channel, &slave))) {
+    if (channel < 0 || channel > 3 || !(ata_get_reg_ports (channel, &regs) && ata_is_slave (channel, &slave))) {
     
         restore_interrupts (flags);
         return 0;
     
     }
+    
+    ata_flush_cache_supported[channel] = 0;
     
     __asm__ __volatile__ (
         "outb %0, %1"
@@ -715,9 +719,13 @@ int ata_identify (int channel, uint16_t *output) {
     
     __asm__ __volatile__ (
         "rep insw"
-        : "+D" (output), "+c" (count)
+        : "+D" (buf), "+c" (count)
         : "d" (regs.data)
     );
+    
+    if (type == 2) {
+        ata_flush_cache_supported[channel] = (output[83] & 0xD000) == 0x5000;
+    }
     
     restore_interrupts (flags);
     return type;
@@ -775,6 +783,10 @@ static int ata_perform_write (struct ata_port_info *port, size_t count, void *sc
         return 3;
     }
     
+    if (!ata_flush_cache_supported[port->channel]) {
+        return 0;
+    }
+    
     __asm__ __volatile__ (
         "outb %0, %1"
         :
@@ -802,7 +814,7 @@ int ata_accesss_sectors (uint64_t sector, size_t count, void *scratch, struct at
     uint8_t stat = 0;
     int ret;
     
-    if (use_lba48 || !count || access < 0 || access > 1) {
+    if (port->channel < 0 || port->channel > 3 || use_lba48 || !count || access < 0 || access > 1) {
         return 1;
     }
     

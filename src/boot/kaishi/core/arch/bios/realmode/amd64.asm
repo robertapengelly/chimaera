@@ -238,15 +238,14 @@ switch_to_pm:
     mov     dword ptr es:[ebx],     eax
     
     ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
-    ;; Create page tables that identity-map the first 10MiB of memory. This
-    ;; should be more than enough to hold the kernel and its stacks.
+    ;; Create page tables that identity-map the first 4 GiB of memory.
     ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
     call    build_page_tables
     
     ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
-    ;; Add the final page table.
+    ;; Add the four page directories.
     ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
-    add     eax,    HEX (1000)
+    add     eax,    4 * HEX (1000)
     
     ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
     ;; Calculate the right offset of the memory used.
@@ -710,7 +709,7 @@ build_page_tables:
     rep     stosd
     
     ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
-    ;; Clear PD.
+    ;; Clear the four page directories.
     ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
     mov     ebx,    offset pd_addr
     mov     edx,    ebx
@@ -726,7 +725,8 @@ build_page_tables:
     
     xor     edi,    edi
     xor     eax,    eax
-    mov     ecx,    1024
+    
+    mov     ecx,    4 * 1024
     rep     stosd
     
     ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
@@ -761,7 +761,7 @@ build_page_tables:
     mov     dword ptr es:[edi + 4],     0
     
     ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
-    ;; PDP[0] = PD | present | rw
+    ;; PDP[0..3] = PD | present | rw
     ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
     mov     ebx,    offset pdp_addr
     mov     edx,    ebx
@@ -787,12 +787,21 @@ build_page_tables:
     mov     eax,    dword ptr fs:[ebx]
     
     or      eax,    HEX (03)
+    mov     ecx,    4
+    
+build_page_tables.bpt1:
     
     mov     dword ptr es:[edi + 0],     eax
     mov     dword ptr es:[edi + 4],     0
     
+    add     eax,    HEX (1000)
+    add     edi,    8
+    
+    dec     ecx
+    jnz     build_page_tables.bpt1
+    
     ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
-    ;; PD[0..511] = 2 MiB identity pages.
+    ;; PD[0..2047] = 2 MiB identity pages.
     ;; Flags: present | rw | page-size = 0x83.
     ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
     mov     ebx,    offset pd_addr
@@ -808,7 +817,7 @@ build_page_tables:
     mov     es,     ax
     
     xor     edi,    edi
-    mov     ecx,    512
+    mov     ecx,    4 * 512
     mov     eax,    HEX (83)
 
 build_page_tables.bpt2:

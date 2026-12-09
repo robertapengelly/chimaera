@@ -1,7 +1,7 @@
 #******************************************************************************
 # @file             Makefile.w32
 #******************************************************************************
-TARGETS             :=  binutils dosfstools e2fsprogs java2dex minidvm parted regf scc
+TARGETS             :=  binutils dosfstools e2fsprogs java2dex minidvm mkarchive parted regf scc
 
 OBJDIR              ?=  $(CURDIR)
 SRCDIR              ?=  $(CURDIR)
