@@ -1,0 +1,5 @@
+name = more
+version = 1.0
+arch = amd64
+description = Displays the contents of a text file or program output oe page at a time
+file apps/more/more /usr/bin/more

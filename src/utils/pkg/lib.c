@@ -21,10 +21,13 @@ struct pkg_option {
 
 #define     PKG_OPTION_NONE             0
 #define     PKG_OPTION_HELP             1
+#define     PKG_OPTION_INSTALL          2
 
 static struct pkg_option opts[] = {
 
     {   "--help",       PKG_OPTION_HELP,        PKG_OPTION_NO_ARG       },
+    
+    {   "-i",           PKG_OPTION_INSTALL,     PKG_OPTION_NO_ARG       },
     {   0,              0,                      0                       }
 
 };
@@ -55,11 +58,8 @@ static void _print_usage (void) {
 
     if (program_name) {
     
-        fprintf (stderr, "Usage: %s [options] file\n\n", program_name);
-        fprintf (stderr, "Options:\n\n");
-        
-        /*fprintf (stderr, "\n");*/
-        fprintf (stderr, "    --help                Print this help information.\n");
+        fprintf (stderr, "Usage: %s <manifest> <output.pkg>\n", program_name);
+        fprintf (stderr, "       %s -i <package.pkg> [directory]\n", program_name);
         
         fprintf (stderr, "\n");
     
@@ -287,6 +287,13 @@ void parse_args (int argc, char **argv, int optind) {
             
                 _print_usage ();
                 exit (EXIT_SUCCESS);
+            
+            }
+            
+            case PKG_OPTION_INSTALL: {
+            
+                state->install = 1;
+                break;
             
             }
             

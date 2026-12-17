@@ -7,7 +7,7 @@ VPATH               :=  $(SRCDIR)
 CC                  :=  gcc
 CFLAGS              :=  -D_FILE_OFFSET_BITS=64 -O2 -Wall -Werror -Wextra
 
-CSRC                :=   comp.c hashtab.c lib.c ll.c manifest.c pkg.c report.c writer.c
+CSRC                :=   comp.c hashtab.c install.c lib.c ll.c manifest.c pkg.c report.c writer.c
 
 ifeq ($(OS), Windows_NT)
 all: pkg.exe

@@ -55,6 +55,8 @@ struct pkg_state {
     
     struct pkg_manifest manifest;
     FILE *ofp;
+    
+    int install;
 
 };
 
@@ -66,5 +68,23 @@ extern const char *program_name;
 
 #define     PKG_COMPRESS_NONE           0
 #define     PKG_COMPRESS_CHC            1
+
+#define     CHC_WINDOW                  4096
+
+struct pkg_reader {
+
+    FILE *fp;
+    
+    uint64_t stored, remaining, produced;
+    uint32_t compression;
+    
+    unsigned int tag, count, distance, value;
+    unsigned char window[CHC_WINDOW];
+
+};
+
+void pkg_reader_initialize (struct pkg_reader *r, FILE *fp, uint32_t compression, uint64_t stored, uint64_t size);
+int pkg_reader_read (struct pkg_reader *r, unsigned char *out, size_t size);
+int pkg_reader_finish (struct pkg_reader *r);
 
 #endif      /* _PKG_H */

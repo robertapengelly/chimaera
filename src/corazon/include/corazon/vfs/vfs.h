@@ -16,6 +16,11 @@ struct vfs_entry {
 
 };
 
+#define     VFS_MS_RDONLY               1
+
+int vfs_mount_device (const char *source, const char *target, const char *type, uintptr_t flags);
+int vfs_unmount (const char *path);
+
 struct fs_node *vfs_open_for_stat (const char *path, int *error);
 struct fs_node *vfs_open_flags (const char *path, int flags, int *error);
 struct fs_node *vfs_open (const char *path);

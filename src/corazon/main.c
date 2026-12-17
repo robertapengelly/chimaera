@@ -461,16 +461,12 @@ void kmain (struct boot_info *info) {
     }
     
     /* Create /dev/console. */
-    dprintf ("[console] before install\n");
     console_install ();
     
     /* Create /dev/null and /dev/zero. */
-    dprintf ("[zero] before install\n");
     zero_install ();
     
     /* Open file descriptor 0, 1, and 2 as /dev/console. */
-    dprintf ("[console] before open\n");
-    
     kopen ("/dev/console", O_RDONLY);
     kopen ("/dev/console", O_RDONLY);
     kopen ("/dev/console", O_RDONLY);
@@ -517,6 +513,8 @@ void kmain (struct boot_info *info) {
         
         console_get_current ()->cursor_enabled = 1;
         console_clear ();
+        
+        process_wait_boot_modules ();
         
         if (process_create_user_process_from_file ("/sbin/init") < 0) {
             kprintf ("[fork-test] failed to start init\n");

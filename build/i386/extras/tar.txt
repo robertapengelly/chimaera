@@ -1,0 +1,5 @@
+name = tar
+version = 1.0
+arch = i386
+description = Lightweight tape archiver
+file apps/tar/tar /bin/tar

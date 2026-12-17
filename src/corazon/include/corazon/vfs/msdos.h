@@ -140,6 +140,11 @@ struct msdos_specs {
 
 };
 
+struct fs_node;
+
+struct fs_node *msdos_mount_device (struct fs_node *device, int *error);
+void msdos_unmount_device (struct fs_node *node);
+
 void *msdos_probe (void *data, void *scratch);
 
 struct msdos_dirent {

@@ -10,6 +10,7 @@
 #include    "report.h"
 #include    "manifest.h"
 
+extern int pkg_install_package (const char *package, const char *directory);
 extern int pkg_write_package (struct pkg_manifest *m);
 
 struct pkg_state *state = 0;
@@ -47,6 +48,19 @@ int main (int argc, char **argv) {
     
     state = xmalloc (sizeof (*state));
     parse_args (argc, argv, 1);
+    
+    if (state->install) {
+    
+        if (state->nb_args < 1 || state->nb_args > 2) {
+        
+            report_at (program_name, 0, REPORT_ERROR, "Usage: %s -i <package.pkg> [directory]", program_name);
+            return EXIT_FAILURE;
+        
+        }
+        
+        return pkg_install_package (state->args[0], state->nb_args == 2 ? state->args[1] : ".") ? EXIT_FAILURE : EXIT_SUCCESS;
+    
+    }
     
     if (state->nb_args != 2) {
     

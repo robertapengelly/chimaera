@@ -998,7 +998,7 @@ void kmain (struct boot_info *info) {
                 
                     kprintf ("Extracting installation archive...\n");
                     
-                    if (extract_archive ("/system.chz", "/target")) {
+                    if (extract_archive ("/base.chz", "/target")) {
                         kprintf ("Failed to extract installation archive.\n");
                     } else {
                         kprintf ("Installation complete.\n");

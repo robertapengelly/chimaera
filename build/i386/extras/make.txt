@@ -1,0 +1,15 @@
+name = make
+version = 1.0
+arch = i386
+description = Lightweight build automation tool
+file apps/make/make /usr/bin/make
+name = make
+version = 1.0
+arch = i386
+description = Lightweight build automation tool
+file apps/make/make /usr/bin/make
+name = make
+version = 1.0
+arch = i386
+description = Lightweight build automation tool
+file apps/make/make /usr/bin/make

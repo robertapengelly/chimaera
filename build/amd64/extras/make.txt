@@ -1,0 +1,5 @@
+name = make
+version = 1.0
+arch = amd64
+description = Lightweight build automation tool
+file apps/make/make /usr/bin/make

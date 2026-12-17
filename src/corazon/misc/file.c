@@ -721,6 +721,71 @@ int kselect (int nfds, uintptr_t read_address, uintptr_t write_address, uintptr_
 
 }
 
+static int copy_mount_string (uintptr_t pd, uintptr_t address, char *buffer, size_t size) {
+
+    size_t i;
+    
+    if (!address) {
+        return -EFAULT;
+    }
+    
+    for (i = 0; i < size; i++) {
+    
+        if (address > (uintptr_t) -1 - i || !mmu_copy_user (pd, address + i, buffer + i, 1, 0)) {
+            return -EFAULT;
+        }
+        
+        if (!buffer[i]) {
+            return i ? 0 : -ENOENT;
+        }
+    
+    }
+    
+    return -ENAMETOOLONG;
+
+}
+
+int kmount (uintptr_t source, uintptr_t target, uintptr_t filesystemtype, uintptr_t flags, uintptr_t data) {
+
+    uintptr_t pd = thread_get_current ()->owner->pd;
+    
+    char source_path[PROCESS_CWD_MAX], target_path[PROCESS_CWD_MAX], type[PROCESS_CWD_MAX];
+    int ret;
+    
+    if (data || (flags & ~(uintptr_t) VFS_MS_RDONLY)) {
+        return -EINVAL;
+    }
+    
+    if ((ret = copy_mount_string (pd, source, source_path, sizeof (source_path))) || (ret = copy_mount_string (pd, target, target_path, sizeof (target_path))) || (ret = copy_mount_string (pd, filesystemtype, type, sizeof (type)))) {
+        return ret;
+    }
+    
+    return vfs_mount_device (source_path, target_path, type, flags);
+
+}
+
+int kumount (uintptr_t target, int flags) {
+
+    uintptr_t pd = thread_get_current ()->owner->pd;
+    
+    char path[PROCESS_CWD_MAX];
+    int ret;
+    
+    if (flags) {
+    
+        dprintf ("[umount] unsupported flags: %d\n", flags);
+        return -EINVAL;
+    
+    }
+    
+    if ((ret = copy_mount_string (pd, target, path, sizeof (path)))) {
+        return ret;
+    }
+    
+    return vfs_unmount (path);
+
+}
+
 int kmkdir (uintptr_t path_address, mode_t mode) {
 
     struct process *process = thread_get_current ()->owner;
@@ -965,7 +1030,9 @@ int kutime (uintptr_t path_address, uintptr_t times_address, int compat32) {
         return ret;
     }
     
-    if (node->kutime) {
+    if (node->mount_flags & VFS_MS_RDONLY) {
+        ret = -EROFS;
+    } else if (node->kutime) {
         ret = node->kutime (node, (int64_t) times[0], (int64_t) times[1]);
     } else {
         ret = -EROFS;
@@ -1039,9 +1106,9 @@ int kchdir (uintptr_t path_address) {
     
     }
     
-    vfs_close (node);
-    
     memcpy (process->cwd, absolute, length + 1);
+    
+    vfs_close (node);
     kfree (absolute);
     
     return 0;

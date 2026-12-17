@@ -1,6 +1,11 @@
 /******************************************************************************
  * @file            cpu.c
  *****************************************************************************/
+#ifndef     __AMD64__
+# define        __AMD64__               /* Stop Visual Studio Code complaining. */
+#endif
+
+#include    <corazon/tasking/process.h>
 #include    <corazon/cpu.h>
 
 #include    <stddef.h>
@@ -10,6 +15,9 @@ extern void syscall_entry (void);
 
 static int cpuid_available = 1;
 static int supports_rdtsc  = 0;
+
+uintptr_t syscall_cs_offset;
+uintptr_t syscall_ss_offset;
 
 void cpu_install (void) {
 
@@ -69,6 +77,9 @@ void cpu_install (void) {
         );
     
     }
+    
+    syscall_cs_offset = offsetof (struct thread, regs.cs);
+    syscall_ss_offset = offsetof (struct thread, regs.ss);
     
     efer = cpu_msr_read (0xC0000080);
     efer |= 1;

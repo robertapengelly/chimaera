@@ -1264,6 +1264,24 @@ static int update_click_regions (int fd) {
                 continue;
             }
             
+            if (client == input_grab) {
+            
+                if (append_click_region (&regions, &count, &capacity, &client->bounds, client->pid, 0)) {
+                    goto done;
+                }
+                
+                for (click = client->clicks; click; click = click->next) {
+                
+                    if (append_click_region (&regions, &count, &capacity, &click->region, client->pid, click)) {
+                        goto done;
+                    }
+                
+                }
+                
+                continue;
+            
+            }
+            
             for (window = client->windows; window; window = window->next) {
             
                 if (window->data[0] == ZASLON_CREATE_BORDER || window_geometry (client, window->data, &x, &y, &width, &height)) {
@@ -1310,6 +1328,7 @@ static int update_click_regions (int fd) {
     
         click_regions_installed = count != 0;
         click_regions_dirty = 0;
+        
         ret = 0;
     
     }

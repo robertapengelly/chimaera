@@ -25,10 +25,10 @@ clean:
 
 	for f in `find . -name '*.log'`; do if [ -f $$f ]; then rm -rf $$f; fi; done
 
-	if [ -f system.chz ]; then rm -rf system.chz; fi
+	if [ -f base.chz ]; then rm -rf base.chz; fi
 	if [ -d base ]; then rm -rf base; fi
 
-system.chz: all
+build-images: all
 
 	if [ ! -d "base" ]; then mkdir -p "base"; fi
 
@@ -86,7 +86,6 @@ endif
 	cp apps/mkdir/mkdir base/bin/mkdir
 	cp apps/rm/rm base/bin/rm
 	cp apps/rmdir/rmdir base/bin/rmdir
-	cp apps/tar/tar base/bin/tar
 	cp apps/cp/cp base/bin/cp
 	cp apps/mv/mv base/bin/mv
 
@@ -103,22 +102,17 @@ endif
 	if [ ! -d "base/usr/share/fonts/truetype" ]; then mkdir -p "base/usr/share/fonts/truetype"; fi
 	if [ ! -d "base/usr/share/icons" ]; then mkdir -p "base/usr/share/icons"; fi
 
-	cp apps/atto/atto base/usr/bin/atto
-	cp apps/which/which base/usr/bin/which
-	cp apps/unzip/unzip base/usr/bin/unzip
 	cp apps/wc/wc base/usr/bin/wc
 	cp apps/asztali/asztali base/usr/bin/asztali
 	cp apps/terminal/terminal base/usr/bin/terminal
-	cp apps/ikaye/ikaye base/usr/bin/ikaye
+#	cp apps/ikaye/ikaye base/usr/bin/ikaye
 	cp apps/startx/startx base/usr/bin/startx
-	cp apps/more/more base/usr/bin/more
 	cp apps/printenv/printenv base/usr/bin/printenv
 	cp apps/env/env base/usr/bin/env
-	cp apps/make/make base/usr/bin/make
-	cp apps/ar/ar base/usr/bin/ar
 	cp apps/find/find base/usr/bin/find
+	cp apps/pkg/pkg base/usr/bin/pkg
+	cp apps/pkg/pkgmgmr base/usr/bin/pkgmgmr
 
-	cp $(SRCDIR)/base/usr/share/applications/atto.desktop base/usr/share/applications/atto.desktop
 #	utils/dosfstools/mcopy -i $@ $(SRCDIR)/base/usr/share/applications/ikaye.desktop base/usr/share/applications/ikaye.desktop
 	cp $(SRCDIR)/base/usr/share/applications/terminal.desktop base/usr/share/applications/terminal.desktop
 
@@ -153,12 +147,178 @@ endif
 #	utils/dosfstools/mcopy -i $@ $(SRCDIR)/armv7/bash ::
 #	utils/dosfstools/mcopy -i $@ $(SRCDIR)/../README.md ::
 
-	utils/mkarchive/mkarchive base $@
+	utils/mkarchive/mkarchive base base.chz
 
 ifeq ($(ARCH),AMD64)
-amd64/chimaera.img: system.chz
+	if [ ! -d "amd64" ]; then mkdir -p "amd64"; fi
+	if [ ! -d "amd64/extras" ]; then mkdir -p "amd64/extras"; fi
+	
+	if [ -f amd64/extras/atto.txt ]; then rm -rf amd64/extras/atto.txt; fi
+
+	echo "name = atto" >> amd64/extras/atto.txt
+	echo "version = 1.0" >> amd64/extras/atto.txt
+	echo "arch = i386" >> amd64/extras/atto.txt
+	echo "description = Lightweight text editor" >> amd64/extras/atto.txt
+	echo "file apps/atto/atto /usr/bin/atto" >> amd64/extras/atto.txt
+	echo "file $(SRCDIR)/base/usr/share/applications/atto.desktop /usr/share/applications/atto.desktop" >> amd64/extras/atto.txt
+
+	if [ -f amd64/extras/ar.txt ]; then rm -rf amd64/extras/ar.txt; fi
+
+	echo "name = ar" >> amd64/extras/ar.txt
+	echo "version = 1.0" >> amd64/extras/ar.txt
+	echo "arch = amd64" >> amd64/extras/ar.txt
+	echo "description = Lightweight archiver" >> amd64/extras/ar.txt
+	echo "file apps/ar/ar /usr/bin/ar" >> amd64/extras/ar.txt
+
+	if [ -f amd64/extras/tar.txt ]; then rm -rf amd64/extras/tar.txt; fi
+
+	echo "name = tar" >> amd64/extras/tar.txt
+	echo "version = 1.0" >> amd64/extras/tar.txt
+	echo "arch = i386" >> amd64/extras/tar.txt
+	echo "description = Lightweight tape archiver" >> amd64/extras/tar.txt
+	echo "file apps/tar/tar /bin/tar" >> amd64/extras/tar.txt
+
+	if [ -f amd64/extras/more.txt ]; then rm -rf amd64/extras/more.txt; fi
+
+	echo "name = more" >> amd64/extras/more.txt
+	echo "version = 1.0" >> amd64/extras/more.txt
+	echo "arch = amd64" >> amd64/extras/more.txt
+	echo "description = Displays the contents of a text file or program output oe page at a time" >> amd64/extras/more.txt
+	echo "file apps/more/more /usr/bin/more" >> amd64/extras/more.txt
+
+	if [ -f amd64/extras/which.txt ]; then rm -rf amd64/extras/which.txt; fi
+
+	echo "name = which" >> amd64/extras/which.txt
+	echo "version = 1.0" >> amd64/extras/which.txt
+	echo "arch = i386" >> amd64/extras/which.txt
+	echo "description = Finds exectuables located in the PATH directive" >> amd64/extras/which.txt
+	echo "file apps/which/which /usr/bin/which" >> amd64/extras/which.txt
+
+	if [ -f amd64/extras/unzip.txt ]; then rm -rf amd64/extras/unzip.txt; fi
+
+	echo "name = unzip" >> amd64/extras/unzip.txt
+	echo "version = 1.0" >> amd64/extras/unzip.txt
+	echo "arch = i386" >> amd64/extras/unzip.txt
+	echo "description = Lightweight ZIP decompressor" >> amd64/extras/unzip.txt
+	echo "file apps/unzip/unzip /usr/bin/unzip" >> amd64/extras/unzip.txt
+
+	if [ -f amd64/extras/make.txt ]; then rm -rf amd64/extras/make.txt; fi
+
+	echo "name = make" >> amd64/extras/make.txt
+	echo "version = 1.0" >> amd64/extras/make.txt
+	echo "arch = amd64" >> amd64/extras/make.txt
+	echo "description = Lightweight build automation tool" >> amd64/extras/make.txt
+	echo "file apps/make/make /usr/bin/make" >> amd64/extras/make.txt
+
+	utils/dosfstools/mkdosfs --sectors 2880 -F 12 amd64/extras.img
+
+	utils/pkg/pkg amd64/extras/atto.txt amd64/extras/atto.pkg
+	utils/dosfstools/mcopy -i amd64/extras.img amd64/extras/atto.pkg ::
+
+	utils/pkg/pkg amd64/extras/ar.txt amd64/extras/ar.pkg
+	utils/dosfstools/mcopy -i amd64/extras.img amd64/extras/ar.pkg ::
+
+	utils/pkg/pkg amd64/extras/tar.txt amd64/extras/tar.pkg
+	utils/dosfstools/mcopy -i amd64/extras.img amd64/extras/tar.pkg ::
+
+	utils/pkg/pkg amd64/extras/more.txt amd64/extras/more.pkg
+	utils/dosfstools/mcopy -i amd64/extras.img amd64/extras/more.pkg ::
+
+	utils/pkg/pkg amd64/extras/which.txt amd64/extras/which.pkg
+	utils/dosfstools/mcopy -i amd64/extras.img amd64/extras/which.pkg ::
+
+	utils/pkg/pkg amd64/extras/unzip.txt amd64/extras/unzip.pkg
+	utils/dosfstools/mcopy -i amd64/extras.img amd64/extras/unzip.pkg ::
+
+	utils/pkg/pkg amd64/extras/make.txt amd64/extras/make.pkg
+	utils/dosfstools/mcopy -i amd64/extras.img amd64/extras/make.pkg ::
 else
-i386/chimaera.img: system.chz
+	if [ ! -d "i386" ]; then mkdir -p "i386"; fi
+	if [ ! -d "i386/extras" ]; then mkdir -p "i386/extras"; fi
+
+	if [ -f i386/extras/atto.txt ]; then rm -rf i386/extras/atto.txt; fi
+
+	echo "name = atto" > i386/extras/atto.txt
+	echo "version = 1.0" >> i386/extras/atto.txt
+	echo "arch = i386" >> i386/extras/atto.txt
+	echo "description = Lightweight text editor" >> i386/extras/atto.txt
+	echo "file apps/atto/atto /usr/bin/atto" >> i386/extras/atto.txt
+	echo "file $(SRCDIR)/base/usr/share/applications/atto.desktop /usr/share/applications/atto.desktop" >> i386/extras/atto.txt
+
+	if [ -f i386/extras/ar.txt ]; then rm -rf i386/extras/ar.txt; fi
+
+	echo "name = ar" > i386/extras/ar.txt
+	echo "version = 1.0" >> i386/extras/ar.txt
+	echo "arch = i386" >> i386/extras/ar.txt
+	echo "description = Lightweight archiver" >> i386/extras/ar.txt
+	echo "file apps/ar/ar /usr/bin/ar" >> i386/extras/ar.txt
+
+	if [ -f i386/extras/tar.txt ]; then rm -rf i386/extras/tar.txt; fi
+
+	echo "name = tar" >> i386/extras/tar.txt
+	echo "version = 1.0" >> i386/extras/tar.txt
+	echo "arch = i386" >> i386/extras/tar.txt
+	echo "description = Lightweight tape archiver" >> i386/extras/tar.txt
+	echo "file apps/tar/tar /bin/tar" >> i386/extras/tar.txt
+
+	if [ -f i386/extras/more.txt ]; then rm -rf i386/extras/more.txt; fi
+
+	echo "name = more" >> i386/extras/more.txt
+	echo "version = 1.0" >> i386/extras/more.txt
+	echo "arch = i386" >> i386/extras/more.txt
+	echo "description = Displays the contents of a text file or program output oe page at a time" >> i386/extras/more.txt
+	echo "file apps/more/more /usr/bin/more" >> i386/extras/more.txt
+
+	if [ -f i386/extras/which.txt ]; then rm -rf i386/extras/which.txt; fi
+
+	echo "name = which" >> i386/extras/which.txt
+	echo "version = 1.0" >> i386/extras/which.txt
+	echo "arch = i386" >> i386/extras/which.txt
+	echo "description = Finds exectuables located in the PATH directive" >> i386/extras/which.txt
+	echo "file apps/which/which /usr/bin/which" >> i386/extras/which.txt
+
+	if [ -f i386/extras/unzip.txt ]; then rm -rf i386/extras/unzip.txt; fi
+
+	echo "name = unzip" >> i386/extras/unzip.txt
+	echo "version = 1.0" >> i386/extras/unzip.txt
+	echo "arch = i386" >> i386/extras/unzip.txt
+	echo "description = Lightweight ZIP decompressor" >> i386/extras/unzip.txt
+	echo "file apps/unzip/unzip /usr/bin/unzip" >> i386/extras/unzip.txt
+
+	echo "name = make" >> i386/extras/make.txt
+	echo "version = 1.0" >> i386/extras/make.txt
+	echo "arch = i386" >> i386/extras/make.txt
+	echo "description = Lightweight build automation tool" >> i386/extras/make.txt
+	echo "file apps/make/make /usr/bin/make" >> i386/extras/make.txt
+
+	utils/dosfstools/mkdosfs --sectors 2880 -F 12 i386/extras.img
+
+	utils/pkg/pkg i386/extras/atto.txt i386/extras/atto.pkg
+	utils/dosfstools/mcopy -i i386/extras.img i386/extras/atto.pkg ::
+
+	utils/pkg/pkg i386/extras/ar.txt i386/extras/ar.pkg
+	utils/dosfstools/mcopy -i i386/extras.img i386/extras/ar.pkg ::
+
+	utils/pkg/pkg i386/extras/tar.txt i386/extras/tar.pkg
+	utils/dosfstools/mcopy -i i386/extras.img i386/extras/tar.pkg ::
+
+	utils/pkg/pkg i386/extras/more.txt i386/extras/more.pkg
+	utils/dosfstools/mcopy -i i386/extras.img i386/extras/more.pkg ::
+
+	utils/pkg/pkg i386/extras/which.txt i386/extras/which.pkg
+	utils/dosfstools/mcopy -i i386/extras.img i386/extras/which.pkg ::
+
+	utils/pkg/pkg i386/extras/unzip.txt i386/extras/unzip.pkg
+	utils/dosfstools/mcopy -i i386/extras.img i386/extras/unzip.pkg ::
+
+	utils/pkg/pkg i386/extras/make.txt i386/extras/make.pkg
+	utils/dosfstools/mcopy -i i386/extras.img i386/extras/make.pkg ::
+endif
+
+ifeq ($(ARCH),AMD64)
+amd64/chimaera.img: build-images
+else
+i386/chimaera.img: build-images
 endif
 
 	if [ ! -d $(patsubst %/, %, $(dir $@)) ]; then mkdir -p $(patsubst %/, %, $(dir $@)); fi
@@ -179,12 +339,12 @@ endif
 
 	utils/dosfstools/mcopy -i $@ $(SRCDIR)/boot/kaishi/kaishi.cfg ::/boot/kaishi.cfg
 	utils/dosfstools/mcopy -i $@ setup/setup.exe ::/setup
-	utils/dosfstools/mcopy -i $@ system.chz ::/system.chz
+	utils/dosfstools/mcopy -i $@ base.chz ::/base.chz
 
 ifeq ($(ARCH),AMD64)
-amd64/chimaera.vhd: system.chz
+amd64/chimaera.vhd: build-images
 else
-i386/chimaera.vhd: system.chz
+i386/chimaera.vhd: build-images
 endif
 
 	if [ ! -d $(patsubst %/, %, $(dir $@)) ]; then mkdir -p $(patsubst %/, %, $(dir $@)); fi
@@ -212,7 +372,7 @@ endif
 
 	utils/dosfstools/mcopy -i $@ --offset 17 $(SRCDIR)/boot/kaishi/kaishi.cfg ::/boot/kaishi.cfg
 	utils/dosfstools/mcopy -i $@ --offset 17 setup/setup.exe ::/setup
-	utils/dosfstools/mcopy -i $@ --offset 17 system.chz ::/system.chz
+	utils/dosfstools/mcopy -i $@ --offset 17 base.chz ::/base.chz
 
 ifeq ($(ARCH),AMD64)
 run-qemu: amd64/chimaera.img amd64/chimaera.vhd

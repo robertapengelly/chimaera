@@ -3,15 +3,59 @@
  *****************************************************************************/
 #include    <sys/wait.h>
 
+#include    <errno.h>
 #include    <fcntl.h>
 #include    <stdint.h>
 #include    <stdio.h>
 #include    <stdlib.h>
+#include    <string.h>
 #include    <time.h>
 #include    <unistd.h>
 
 #define     STARTX_MIN_ITERATIONS       5000000ULL
+#define     STARTX_MIN_MEMORY_KB        (31UL * 1024UL)
+
 #define     BENCHMARK_TARGET_NS         100000000ULL
+
+static int check_total_memory (void) {
+
+    char buffer[64], *end;
+    unsigned long total;
+    
+    FILE *fp;
+    
+    if (!(fp = fopen ("/proc/meminfo", "r"))) {
+    
+        fprintf (stderr, "startx: Cannot determine total memory\n");
+        return 0;
+    
+    }
+    
+    if (!fgets (buffer, sizeof (buffer), fp) || strncmp (buffer, "MemTotal: ", 10) != 0) {
+    
+        fclose (fp);
+        
+        fprintf (stderr, "startx: Cannot determine total memory\n");
+        return 0;
+    
+    }
+    
+    fclose (fp);
+    
+    errno = 0;
+    total = strtoul (buffer + 10, &end, 10);
+    
+    if (buffer[10] < '0' || buffer[10] > '9' || errno == ERANGE || strcmp (end, " KB\n") != 0) {
+        return 0;
+    }
+    
+    if (total < STARTX_MIN_MEMORY_KB) {
+        return 0;
+    }
+    
+    return 1;
+
+}
 
 static int check_cpu_performance (void) {
 
@@ -76,7 +120,7 @@ int main (int argc, char **argv) {
     
     for (;;) {
     
-        if (check_cpu_performance ()) {
+        if (check_total_memory () && check_cpu_performance ()) {
         
             if (!(pid = fork ())) {
             

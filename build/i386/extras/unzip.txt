@@ -1,0 +1,5 @@
+name = unzip
+version = 1.0
+arch = i386
+description = Lightweight ZIP decompressor
+file apps/unzip/unzip /usr/bin/unzip

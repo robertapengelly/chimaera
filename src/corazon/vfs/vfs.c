@@ -4,6 +4,7 @@
 #include    <corazon/tasking/process.h>
 #include    <corazon/utils/misc.h>
 #include    <corazon/utils/tree.h>
+#include    <corazon/vfs/msdos.h>
 #include    <corazon/vfs/vfs.h>
 #include    <corazon/console.h>
 #include    <corazon/spin.h>
@@ -24,6 +25,7 @@ static spin_lock_t tmp_refcount_lock = { 0 };
 static spin_lock_t tmp_read_lock = { 0 };
 static spin_lock_t tmp_seek_lock = { 0 };
 static spin_lock_t tmp_write_lock = { 0 };
+static spin_lock_t tmp_mount_lock = { 0 };
 
 static void debug_print_vfs_tree_node (struct tree_node *node, size_t height) {
 
@@ -187,6 +189,10 @@ static void close_fs (struct fs_node *node) {
     
     if (node->refcount == 0) {
     
+        if (node->mount_root && node->mount_root != node) {
+            node->mount_root->refcount--;
+        }
+        
         if (node->kclose) {
             node->kclose (node);
         }
@@ -586,6 +592,96 @@ void vfs_close (struct fs_node *node) {
     close_fs (node);
 }
 
+static struct tree_node *find_mount_node (const char *path) {
+
+    struct tree_node *node = fs_tree->root, *next;
+    
+    struct list_node *child;
+    struct vfs_entry *ent;
+    
+    const char *end;
+    size_t length;
+    
+    for (path++; *path; path = *end ? end + 1 : end) {
+    
+        for (end = path; *end && *end != '/'; end++) {}
+        length = (size_t) (end - path);
+        
+        for (child = node->children->head; child; child = child->next) {
+        
+            next = (struct tree_node *) child->value;
+            ent = (struct vfs_entry *) next->value;
+            
+            if (strlen (ent->name) == length) {
+            
+                int result = strncmp (ent->name, path, length);
+                dprintf ("[mount-lookup] name=%s path=%s length=%u result=%d\n", ent->name, path, (unsigned int) length, result);
+                
+                if (!result) {
+                    break;
+                }
+            
+            }
+        
+        }
+        
+        if (!child) {
+            return 0;
+        }
+        
+        node = next;
+    
+    }
+    
+    return node;
+
+}
+
+static void prune_mount_node (struct tree_node *node) {
+
+    struct list_node **entry, *child;
+    
+    struct tree_node *parent;
+    struct vfs_entry *ent;
+    
+    while (node->parent && !node->children->head) {
+    
+        ent = (struct vfs_entry *) node->value;
+        
+        if (ent->file) {
+            break;
+        }
+        
+        parent = node->parent;
+        
+        for (entry = &parent->children->head; *entry; entry = &(*entry)->next) {
+        
+            if ((*entry)->value == node) {
+                break;
+            }
+        
+        }
+        
+        if (!(child = *entry)) {
+            break;
+        }
+        
+        *entry = child->next;
+        parent->children->length--;
+        fs_tree->nodes--;
+        
+        kfree (child);
+        kfree (ent->name);
+        kfree (ent);
+        kfree (node->children);
+        kfree (node);
+        
+        node = parent;
+    
+    }
+
+}
+
 void *vfs_mount (const char *path, struct fs_node *local_root) {
 
     struct tree_node *ret_val = 0, *root_node;
@@ -702,13 +798,56 @@ void *vfs_mount (const char *path, struct fs_node *local_root) {
             if (!found) {
             
                 if (!(ent = kmalloc (sizeof (*ent)))) {
-                    return 0;
+                    goto failed;
                 }
                 
                 memset (ent, 0, sizeof (*ent));
-                ent->name = kstrdup (at);
                 
-                node = tree_node_insert_child (fs_tree, node, ent);
+                if (!(ent->name = kstrdup (at))) {
+                
+                    kfree (ent);
+                    goto failed;
+                
+                }
+                
+                if (!(tchild = tree_node_create (ent)) || !tchild->children || !(child = list_create_node (tchild, 0))) {
+                
+                    if (tchild) {
+                    
+                        if (tchild->children) {
+                            kfree (tchild->children);
+                        }
+                        
+                        kfree (tchild);
+                    
+                    }
+                    
+                    kfree (ent->name);
+                    kfree (ent);
+                    
+                    goto failed;
+                
+                }
+                
+                if (node->children->head) {
+                
+                    struct list_node *last = node->children->head;
+                    
+                    while (last->next) {
+                        last = last->next;
+                    }
+                    
+                    last->next = child;
+                
+                } else {
+                    node->children->head = child;
+                }
+                
+                node->children->length++;
+                fs_tree->nodes++;
+                
+                tchild->parent = node;
+                node = tchild;
             
             }
             
@@ -723,16 +862,25 @@ void *vfs_mount (const char *path, struct fs_node *local_root) {
         }
         
         ent->file = local_root;
+        
         ret_val = node;
+        goto done;
+        
+failed:
+        
+        prune_mount_node (node);
+        ret_val = 0;
     
     }
+    
+done:
     
     kfree (p);
     return ret_val;
 
 }
 
-static struct fs_node *vfs_open_internal (const char *path, int metadata, int flags, int *error) {
+static struct fs_node *vfs_open_internal_locked (const char *path, int metadata, int flags, int *error) {
 
     struct fs_node *node;
     
@@ -779,7 +927,32 @@ static struct fs_node *vfs_open_internal (const char *path, int metadata, int fl
     if (metadata && path_len > 1 && path_depth == depth && (node->flags == INO_BLK || node->flags == INO_CHR)) {
         vfs_retain (node);
     } else {
+    
+        struct fs_node *root = node->mount_root;
+        
+        if (root && (root->mount_flags & VFS_MS_RDONLY) && (flags & (VFS_O_ACCMODE | VFS_O_CREAT | VFS_O_TRUNC))) {
+        
+            kfree (temp_path);
+            *error = -EROFS;
+            
+            return 0;
+        
+        }
+        
         node = open_fs (node, path_offset, path_depth - depth, flags, error);
+        
+        if (node && root) {
+        
+            spin_lock (&tmp_refcount_lock);
+            
+            node->mount_root = root;
+            node->mount_flags = root->mount_flags;
+            
+            root->refcount++;
+            spin_unlock (&tmp_refcount_lock);
+        
+        }
+    
     }
     
     if (node && path_len == 1 && node->flags == INO_DIR) {
@@ -788,6 +961,166 @@ static struct fs_node *vfs_open_internal (const char *path, int metadata, int fl
     
     kfree (temp_path);
     return node;
+
+}
+
+static struct fs_node *vfs_open_internal (const char *path, int metadata, int flags, int *error) {
+
+    struct fs_node *node;
+    spin_lock (&tmp_mount_lock);
+    
+    node = vfs_open_internal_locked (path, metadata, flags, error);
+    spin_unlock (&tmp_mount_lock);
+    
+    return node;
+
+}
+
+int vfs_mount_device (const char *source, const char *target, const char *type, uintptr_t flags) {
+
+    struct fs_node *device = 0, *node;
+    struct tree_node *entry;
+    
+    char *source_path, *target_path;
+    int ret;
+    
+    if (strcmp (type, "msdos")) {
+    
+        dprintf ("[mount] unsupported filesystem: %s\n", type);
+        return -ENODEV;
+    
+    }
+    
+    if (flags & ~(uintptr_t) VFS_MS_RDONLY) {
+        return -EINVAL;
+    }
+    
+    if (!(source_path = vfs_canonicalize_path (source, &ret))) {
+        return ret;
+    }
+    
+    if (!(target_path = vfs_canonicalize_path (target, &ret))) {
+    
+        kfree (source_path);
+        return ret;
+    
+    }
+    
+    spin_lock (&tmp_mount_lock);
+    
+    if (!(device = vfs_open_internal_locked (source_path, 1, VFS_O_RDONLY, &ret))) {
+    
+        ret = -ENOENT;
+        goto done;
+    
+    }
+    
+    if (device->flags != INO_BLK) {
+    
+        dprintf ("[mount] invalid block device flags: %u\n", (unsigned int) device->flags);
+        
+        ret = -ENODEV;
+        goto done;
+    
+    }
+    
+    if ((entry = find_mount_node (target_path)) && (((struct vfs_entry *) entry->value)->file || entry->children->head)) {
+    
+        ret = -EBUSY;
+        goto done;
+    
+    }
+    
+    if (!(node = vfs_open_internal_locked (target_path, 1, VFS_O_RDONLY, &ret))) {
+        goto done;
+    }
+    
+    ret = node->flags == INO_DIR ? 0 : -ENOTDIR;
+    vfs_close (node);
+    
+    if (ret) {
+        goto done;
+    }
+    
+    spin_lock (&tmp_refcount_lock);
+    
+    node = msdos_mount_device (device, &ret);
+    spin_unlock (&tmp_refcount_lock);
+    
+    if (!node) {
+        goto done;
+    }
+    
+    node->mount_flags = flags;
+    
+    if (!vfs_mount (target_path, node)) {
+    
+        msdos_unmount_device (node);
+        ret = -ENOMEM;
+    
+    }
+    
+done:
+    
+    vfs_close (device);
+    spin_unlock (&tmp_mount_lock);
+    
+    kfree (source_path);
+    kfree (target_path);
+    
+    return ret;
+
+}
+
+int vfs_unmount (const char *path) {
+
+    struct tree_node *entry;
+    struct vfs_entry *ent;
+    struct fs_node *node;
+    
+    char *absolute;
+    int ret;
+    
+    if (!(absolute = vfs_canonicalize_path (path, &ret))) {
+        return ret;
+    }
+    
+    spin_lock (&tmp_mount_lock);
+    spin_lock (&tmp_refcount_lock);
+    
+    if (!(entry = find_mount_node (absolute))) {
+    
+        dprintf ("[umount] mount point not found: %s\n", absolute);
+        ret = -EINVAL;
+    
+    } else if (!(node = (ent = (struct vfs_entry *) entry->value)->file)) {
+    
+        dprintf ("[umount] mount point has no file: %s\n", absolute);
+        ret = -EINVAL;
+    
+    } else if (node->mount_root != node) {
+    
+        dprintf ("[umount] invalid mount root: node=%P root=%P\n", node, node->mount_root);
+        ret = -EINVAL;
+    
+    } else if (node->refcount || entry->children->head || process_cwd_in_use (absolute)) {
+        ret = -EBUSY;
+    } else {
+    
+        ent->file = 0;
+        
+        prune_mount_node (entry);
+        msdos_unmount_device (node);
+        
+        ret = 0;
+    
+    }
+    
+    spin_unlock (&tmp_refcount_lock);
+    spin_unlock (&tmp_mount_lock);
+    
+    kfree (absolute);
+    return ret;
 
 }
 
@@ -806,12 +1139,13 @@ struct fs_node *vfs_open_for_stat (const char *path, int *error) {
     return vfs_open_internal (path, 1, VFS_O_RDONLY, error);
 }
 
-int vfs_mkdir (const char *path, mode_t mode) {
+static int vfs_mkdir_locked (const char *path, mode_t mode) {
 
     struct fs_node *node;
-    char *path_offset, *temp_path;
     
+    char *path_offset, *temp_path;
     size_t path_depth = 0, depth = 0, path_len;
+    
     int ret = -ENOENT;
     
     if (!path) {
@@ -851,7 +1185,9 @@ int vfs_mkdir (const char *path, mode_t mode) {
     
     spin_lock (&tmp_refcount_lock);
     
-    if (node->check_and_mount && (ret = node->check_and_mount (node))) {
+    if (node->mount_flags & VFS_MS_RDONLY) {
+        ret = -EROFS;
+    } else if (node->check_and_mount && (ret = node->check_and_mount (node))) {
         ret = ret < 0 ? ret : -EIO;
     } else if (node->kmkdir) {
         ret = node->kmkdir (node, path_offset, path_depth - depth, mode);
@@ -861,6 +1197,18 @@ int vfs_mkdir (const char *path, mode_t mode) {
     
     spin_unlock (&tmp_refcount_lock);
     kfree (temp_path);
+    
+    return ret;
+
+}
+
+int vfs_mkdir (const char *path, mode_t mode) {
+
+    int ret;
+    spin_lock (&tmp_mount_lock);
+    
+    ret = vfs_mkdir_locked (path, mode);
+    spin_unlock (&tmp_mount_lock);
     
     return ret;
 
@@ -880,7 +1228,7 @@ int vfs_read (struct fs_node *node, void *buf, size_t count) {
 
 }
 
-int vfs_readdir (struct fs_node *node, uint32_t index, struct dirent *de) {
+static int vfs_readdir_locked (struct fs_node *node, uint32_t index, struct dirent *de) {
 
     struct tree_node *d = (struct tree_node *) node->vfs_overlay;
     
@@ -966,7 +1314,19 @@ int vfs_readdir (struct fs_node *node, uint32_t index, struct dirent *de) {
 
 }
 
-int vfs_remove (const char *path, int directory) {
+int vfs_readdir (struct fs_node *node, uint32_t index, struct dirent *de) {
+
+    int ret;
+    spin_lock (&tmp_mount_lock);
+    
+    ret = vfs_readdir_locked (node, index, de);
+    spin_unlock (&tmp_mount_lock);
+    
+    return ret;
+
+}
+
+static int vfs_remove_locked (const char *path, int directory) {
 
     struct fs_node *node;
     char *path_offset, *temp_path;
@@ -1014,6 +1374,13 @@ int vfs_remove (const char *path, int directory) {
     
     }
     
+    if (find_mount_node (temp_path)) {
+    
+        kfree (temp_path);
+        return -EBUSY;
+    
+    }
+    
     path_offset = path_tokenize (temp_path, path_len, &path_depth);
     
     if (!(node = get_mount_point (temp_path, path_depth, &path_offset, &depth))) {
@@ -1032,7 +1399,9 @@ int vfs_remove (const char *path, int directory) {
     
     spin_lock (&tmp_refcount_lock);
     
-    if (node->check_and_mount && (ret = node->check_and_mount (node))) {
+    if (node->mount_flags & VFS_MS_RDONLY) {
+        ret = -EROFS;
+    } else if (node->check_and_mount && (ret = node->check_and_mount (node))) {
         ret = ret < 0 ? ret : -EIO;
     } else if (node->kremove) {
         ret = node->kremove (node, path_offset, path_depth - depth, directory);
@@ -1047,7 +1416,19 @@ int vfs_remove (const char *path, int directory) {
 
 }
 
-int vfs_rename (const char *old_path, const char *new_path) {
+int vfs_remove (const char *path, int directory) {
+
+    int ret;
+    spin_lock (&tmp_mount_lock);
+    
+    ret = vfs_remove_locked (path, directory);
+    spin_unlock (&tmp_mount_lock);
+    
+    return ret;
+
+}
+
+static int vfs_rename_locked (const char *old_path, const char *new_path) {
 
     struct fs_node *old_node, *new_node;
     char *old_temp, *new_temp, *old_offset, *new_offset;
@@ -1115,6 +1496,13 @@ int vfs_rename (const char *old_path, const char *new_path) {
     
     }
     
+    if (find_mount_node (old_temp) || find_mount_node (new_temp)) {
+    
+        ret = -EBUSY;
+        goto done;
+    
+    }
+    
     old_offset = path_tokenize (old_temp, old_len, &old_depth);
     new_offset = path_tokenize (new_temp, new_len, &new_depth);
     
@@ -1144,7 +1532,9 @@ int vfs_rename (const char *old_path, const char *new_path) {
     
     spin_lock (&tmp_refcount_lock);
     
-    if (old_node->check_and_mount && (ret = old_node->check_and_mount (old_node))) {
+    if (old_node->mount_flags & VFS_MS_RDONLY) {
+        ret = -EROFS;
+    } else if (old_node->check_and_mount && (ret = old_node->check_and_mount (old_node))) {
         ret = ret < 0 ? ret : -EIO;
     } else if (old_node->krename) {
         ret = old_node->krename (old_node, old_offset, old_depth - old_mount, new_offset, new_depth - new_mount, directory);
@@ -1158,6 +1548,18 @@ done:
 
     kfree (old_temp);
     kfree (new_temp);
+    
+    return ret;
+
+}
+
+int vfs_rename (const char *old_path, const char *new_path) {
+
+    int ret;
+    spin_lock (&tmp_mount_lock);
+    
+    ret = vfs_rename_locked (old_path, new_path);
+    spin_unlock (&tmp_mount_lock);
     
     return ret;
 
@@ -1286,6 +1688,8 @@ int vfs_stat (struct fs_node *node, struct stat *st) {
 }
 
 int vfs_statfs (struct fs_node *node, struct vfs_statfs *st) {
+
+    int ret;
     
     if (!node || !st) {
         return -EFAULT;
@@ -1296,7 +1700,12 @@ int vfs_statfs (struct fs_node *node, struct vfs_statfs *st) {
     }
     
     memset (st, 0, sizeof (*st));
-    return node->kstatfs (node, st);
+    
+    if (!(ret = node->kstatfs (node, st))) {
+        st->flags |= node->mount_flags;
+    }
+    
+    return ret;
 
 }
 
@@ -1318,7 +1727,9 @@ int vfs_truncate (struct fs_node *node, off_t length) {
     
     spin_lock (&tmp_write_lock);
     
-    if (node->ktruncate) {
+    if (node->mount_flags & VFS_MS_RDONLY) {
+        ret = -EROFS;
+    } else if (node->ktruncate) {
         ret = node->ktruncate (node, length);
     } else if (!node->kwrite) {
         ret = -EBADF;
@@ -1334,7 +1745,9 @@ int vfs_write (struct fs_node *node, void *buf, size_t count) {
     int ret = node->flags == INO_DIR ? -EISDIR : -EBADF;
     spin_lock (&tmp_write_lock);
     
-    if (node->flags != INO_DIR && node->kwrite) {
+    if (node->mount_flags & VFS_MS_RDONLY) {
+        ret = -EROFS;
+    } else if (node->flags != INO_DIR && node->kwrite) {
         ret = node->kwrite (node, buf, count);
     }
     

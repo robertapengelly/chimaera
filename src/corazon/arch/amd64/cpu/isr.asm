@@ -194,6 +194,9 @@ EXTERN      syscall_user_r11:QWORD
 EXTERN      syscall_user_rsp:QWORD
 EXTERN      syscall_user_rax:QWORD
 
+EXTERN      syscall_cs_offset:QWORD
+EXTERN      syscall_ss_offset:QWORD
+
 PUBLIC      syscall_entry
 syscall_entry:
 
@@ -211,11 +214,15 @@ syscall_entry:
     
     mov     rsp,    qword ptr [syscall_stack]
     
-    push    qword ptr [rax + 160]
+    mov     rcx,    qword ptr [syscall_ss_offset]
+    push    qword ptr [rax + rcx]
+    
     push    qword ptr [syscall_user_rsp]
     push    r11
-    push    qword ptr [rax + 152]
-    push    rcx
+    
+    mov     rcx,    qword ptr [syscall_cs_offset]
+    push    qword ptr [rax + rcx]
+    push    qword ptr [syscall_user_rcx]
     
     push    0
     push    128

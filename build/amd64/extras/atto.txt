@@ -1,0 +1,6 @@
+name = atto
+version = 1.0
+arch = i386
+description = Lightweight text editor
+file apps/atto/atto /usr/bin/atto
+file /home/robertapengelly/Devel/chimaera/src/base/usr/share/applications/atto.desktop /usr/share/applications/atto.desktop

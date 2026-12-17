@@ -748,6 +748,47 @@ int process_get_fd (uint32_t pid, uint32_t index, uint32_t *fd) {
 
 }
 
+int process_cwd_in_use (const char *path) {
+
+    struct thread *thread;
+    
+    size_t length = strlen (path);
+    uintptr_t flags;
+    
+    int found = 0;
+    
+#if     defined (__AMD64__)
+    __asm__ __volatile__ ("pushfq");
+#else
+    __asm__ __volatile__ ("pushfd");
+#endif
+    
+    __asm__ __volatile__ ("pop %0" : "=r" (flags) : : "memory");
+    __asm__ __volatile__ ("cli");
+    
+    for (thread = g_first_thread; thread; thread = (struct thread *) thread->next) {
+    
+        if (thread->owner && !thread->owner->exiting && !strncmp (thread->owner->cwd, path, length) && (!thread->owner->cwd[length] || thread->owner->cwd[length] == '/')) {
+        
+            found = 1;
+            break;
+        
+        }
+    
+    }
+    
+    __asm__ __volatile__ ("push %0" : : "r" (flags) : "memory");
+    
+#if     defined (__AMD64__)
+    __asm__ __volatile__ ("popfq");
+#else
+    __asm__ __volatile__ ("popfd");
+#endif
+    
+    return found;
+
+}
+
 int process_get_info (uint32_t index, struct process_info *info) {
 
     struct thread *thread, *previous;
@@ -3233,6 +3274,53 @@ struct fs_node *process_get_file (struct process *process, int __fd) {
     }
     
     return node;
+
+}
+
+void process_wait_boot_modules (void) {
+
+    struct thread *thread;
+    uintptr_t flags;
+    
+#if     defined (__AMD64__)
+    __asm__ __volatile__ ("pushfq");
+#else
+    __asm__ __volatile__ ("pushfd");
+#endif
+    
+    __asm__ __volatile__ ("pop %0" : "=r" (flags) : : "memory");
+    
+    for (;;) {
+    
+        __asm__ __volatile__ ("cli" : : : "memory");
+        
+        for (thread = g_first_thread; thread; thread = (struct thread *) thread->next) {
+        
+            if (thread->owner && thread->owner->module_size && !thread->owner->exiting && thread->state != TS_DEAD &&
+                (!thread->ipc_routes || !thread->ipc_receiving || thread->state != TS_WAITIO)) {
+                break;
+            }
+        
+        }
+        
+        if (!thread) {
+        
+            __asm__ __volatile__ ("push %0" : : "r" (flags) : "memory");
+            
+#if     defined (__AMD64__)
+            __asm__ __volatile__ ("popfq" : : : "memory");
+#else
+            __asm__ __volatile__ ("popfd" : : : "memory");
+#endif
+            
+            return;
+        
+        }
+        
+        __asm__ __volatile__ ("sti" : : : "memory");
+        __asm__ __volatile__ ("hlt" : : : "memory");
+    
+    }
 
 }
 

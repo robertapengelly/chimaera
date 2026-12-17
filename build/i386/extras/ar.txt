@@ -1,0 +1,5 @@
+name = ar
+version = 1.0
+arch = i386
+description = Lightweight archiver
+file apps/ar/ar /usr/bin/ar

@@ -1,0 +1,5 @@
+name = which
+version = 1.0
+arch = i386
+description = Finds exectuables located in the PATH directive
+file apps/which/which /usr/bin/which

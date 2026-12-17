@@ -88,6 +88,9 @@ struct fs_node {
     
     int (*ktruncate) (void *data, off_t length);
     int (*krename) (void *data, const char *old_path, size_t old_depth, const char *new_path, size_t new_depth, int directory);
+    
+    struct fs_node *mount_root;
+    uintptr_t mount_flags;
 
 };
 

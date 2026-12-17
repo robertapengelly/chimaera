@@ -96,7 +96,7 @@ static int check_total_memory (void) {
 
 }
 
-static int check_cpu_performance (void) {
+/*static int check_cpu_performance (void) {
 
     struct timespec start, end;
     volatile uint32_t value = 1;
@@ -148,7 +148,7 @@ static int check_cpu_performance (void) {
     
     return 1;
 
-}
+}*/
 
 static uint32_t find_process (const char *module) {
 
@@ -243,7 +243,7 @@ int main (int argc, char **argv) {
     (void) argc;
     (void) argv;
     
-    if (!check_total_memory () || !check_cpu_performance ()) {
+    if (!check_total_memory ()) {
         return 1;
     }
     

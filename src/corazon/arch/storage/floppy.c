@@ -21,6 +21,7 @@
 
 static uint8_t floppy_selected_drive = 0xFF;
 static uint8_t floppy_calibrated[4] = { 0 };
+static uint8_t floppy_data_rate[4] = { 0 };
 
 static void *dma_buffer = 0x10000;
 
@@ -458,8 +459,14 @@ static int floppy_transfer_sector (struct disk *disk, uint8_t head, uint8_t trac
     }
     
     disk->access_remaining++;
-    
     floppy_motor_on (disk);
+    
+    __asm__ __volatile__ (
+        "outb %0, %1"
+        :
+        : "a" (floppy_data_rate[disk->drive_no]), "d" (0x03F7)
+    );
+    
     previous = floppy_irq_counter;
     
     if (operation == READ) {
@@ -476,6 +483,8 @@ static int floppy_transfer_sector (struct disk *disk, uint8_t head, uint8_t trac
     
     if (!sent || !floppy_send_command (head << 2 | disk->drive_no) || !floppy_send_command (track) || !floppy_send_command (head) || !floppy_send_command (sector) || !floppy_send_command (2) || !floppy_send_command (sector + count - 1) || !floppy_send_command (27) || !floppy_send_command (0xFF)) {
     
+        dprintf ("[floppy] transfer command failed: drive=%u head=%u track=%u sector=%u count=%u\n", (unsigned int) disk->drive_no, (unsigned int) head, (unsigned int) track, (unsigned int) sector, (unsigned int) count);
+        
         disk->access_remaining--;
         return 0;
     
@@ -483,6 +492,8 @@ static int floppy_transfer_sector (struct disk *disk, uint8_t head, uint8_t trac
     
     if (!floppy_wait_irq (previous, 2000)) {
     
+        dprintf ("[floppy] transfer IRQ timeout\n");
+        
         disk->access_remaining--;
         return 0;
     
@@ -492,6 +503,8 @@ static int floppy_transfer_sector (struct disk *disk, uint8_t head, uint8_t trac
     
         if (!floppy_read_data (&val[j])) {
         
+            dprintf ("[floppy] transfer result byte %u unavailable\n", (unsigned int) j);
+            
             disk->access_remaining--;
             return 0;
         
@@ -500,7 +513,35 @@ static int floppy_transfer_sector (struct disk *disk, uint8_t head, uint8_t trac
     }
     
     disk->access_remaining--;
+    
+    if ((val[0] & 0xC0) || val[1] || val[2] || val[6] != 2) {
+        dprintf ("[floppy] drive=%u CHS=%u/%u/%u ST0=%02x ST1=%02x ST2=%02x C=%u H=%u R=%u N=%u\n", (unsigned int) disk->drive_no, (unsigned int) track, (unsigned int) head, (unsigned int) sector, (unsigned int) val[0], (unsigned int) val[1], (unsigned int) val[2], (unsigned int) val[3], (unsigned int) val[4], (unsigned int) val[5], (unsigned int) val[6]);
+    }
+    
     return !(val[0] & 0xC0) && !val[1] && !val[2] && val[6] == 2;
+
+}
+
+static int floppy_probe_data_rate (struct disk *disk) {
+
+    uint8_t rate, previous = floppy_data_rate[disk->drive_no];
+    
+    if (floppy_seek (disk, 0, 0)) {
+        return 0;
+    }
+    
+    for (rate = 0; rate < 4; rate++) {
+    
+        floppy_data_rate[disk->drive_no] = (previous + rate) & 3;
+        
+        if (floppy_transfer_sector (disk, 0, 0, 1, 1, READ)) {
+            return 1;
+        }
+    
+    }
+    
+    floppy_data_rate[disk->drive_no] = previous;
+    return 0;
 
 }
 
@@ -563,7 +604,7 @@ static int floppy_read (void *data, uint64_t lba, uint8_t count) {
 static int floppy_check_and_mount (void *data) {
 
     struct disk *disk;
-    int changed;
+    int changed, ret;
     
     struct probe *probe;
     size_t cnt, i;
@@ -604,14 +645,28 @@ static int floppy_check_and_mount (void *data) {
         disk->sectors_per_track = 0;
         
         /* A move to cylinder 1 clears the disk-change latch if media is present. */
-        if (floppy_seek (disk, 1, 0) || floppy_disk_changed (disk)) {
+        if ((ret = floppy_seek (disk, 1, 0))) {
+        
+            dprintf ("[mount] floppy disk-change seek failed: %d\n", ret);
             return 1;
+        
+        }
+        
+        if (floppy_disk_changed (disk)) {
+        
+            dprintf ("[mount] floppy disk-change latch remains set\n");
+            return 1;
+        
         }
     
     }
     
     disk->heads_per_cylinder = 0;
     disk->sectors_per_track = 0;
+    
+    if (!floppy_probe_data_rate (disk)) {
+        return 1;
+    }
     
     cnt = sizeof (probe_values) / sizeof (probe_values[0]);
     
@@ -621,12 +676,18 @@ static int floppy_check_and_mount (void *data) {
         track = 0;
         sector = probe_values[i].sectors;
         
-        if (floppy_seek (disk, track, head)){
-            continue;    
+        if ((ret = floppy_seek (disk, track, head))) {
+        
+            dprintf ("[mount] floppy geometry seek failed: heads=%u sectors=%u ret=%d\n", (unsigned int) probe_values[i].heads, (unsigned int) probe_values[i].sectors, ret);
+            continue;
+        
         }
         
         if (!floppy_transfer_sector (disk, head, track, sector, 1, READ)) {
+        
+            dprintf ("[mount] floppy geometry read failed: heads=%u sectors=%u\n", (unsigned int) probe_values[i].heads, (unsigned int) probe_values[i].sectors);
             continue;
+        
         }
         
         break;
@@ -654,12 +715,16 @@ static int floppy_check_and_mount (void *data) {
                 return -ENOMEM;
             }
             
-            if (!parent->read (parent, scratch, (uint64_t) probe->start_sector, probe->sectors_count)) {
+            if (!(ret = parent->read (parent, scratch, (uint64_t) probe->start_sector, probe->sectors_count))) {
             
                 if ((child = probe->probe (parent, scratch))) {
                     break;
                 }
+                
+                dprintf ("[mount] floppy filesystem probe rejected sector %u: %02x %02x %02x\n", (unsigned int) probe->start_sector, (unsigned int) ((uint8_t *) scratch)[0], (unsigned int) ((uint8_t *) scratch)[1], (unsigned int) ((uint8_t *) scratch)[2]);
             
+            } else {
+                dprintf ("[mount] floppy boot sector read failed: %d\n", ret);
             }
             
             kfree (scratch);
@@ -920,16 +985,12 @@ int init_floppies (uint64_t boot_checksum) {
         sprintf (name, "/dev/disk%02d", ++disks);
         vfs_mount (name, node);
         
-        if (!floppy_seek (disk, 0, 0)) {
+        if (floppy_probe_data_rate (disk)) {
         
-            if (floppy_transfer_sector (disk, 0, 0, 1, 1, READ)) {
+            uint64_t hash = checksum64_fnv1a (dma_buffer, disk->sector_size);
             
-                uint64_t hash = checksum64_fnv1a (dma_buffer, disk->sector_size);
-                
-                if (boot_checksum == hash) {
-                    vfs_mount ("/", node);
-                }
-            
+            if (boot_checksum == hash) {
+                vfs_mount ("/", node);
             }
         
         }

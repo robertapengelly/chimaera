@@ -4779,3 +4779,109 @@ void *msdos_probe (void *data, void *scratch) {
     return node;
 
 }
+
+struct fs_node *msdos_mount_device (struct fs_node *device, int *error) {
+
+    struct fs_node *node = 0, *parent;
+    
+    struct disk *disk;
+    void *scratch;
+    
+    if (device->check_and_mount && (*error = device->check_and_mount (device))) {
+    
+        dprintf ("[mount] check_and_mount failed: %d\n", *error);
+        
+        if (*error > 0) {
+            *error = -EIO;
+        }
+        
+        return 0;
+    
+    }
+    
+    if (device->kopen_flags == msdos_open_flags) {
+        parent = device->parent;
+    } else {
+        parent = device;
+    }
+    
+    *error = -ENODEV;
+    
+    if (!parent || !parent->read || !(disk = (struct disk *) parent->data)) {
+    
+        dprintf ("[mount] missing backing disk or read callback\n");
+        return 0;
+    
+    }
+    
+    if (disk->sector_size < sizeof (struct msdos_boot_sector)) {
+    
+        dprintf ("[mount] sector size: %u, boot sector structure size: %u\n", (unsigned int) disk->sector_size, (unsigned int) sizeof (struct msdos_boot_sector));
+        return 0;
+    
+    }
+    
+    if (device->kopen_flags == msdos_open_flags) {
+    
+        if ((node = kmalloc (sizeof (*node)))) {
+        
+            memcpy (node, device, sizeof (*node));
+            
+            if (!(node->data = kmalloc (sizeof (struct msdos_specs)))) {
+            
+                kfree (node);
+                node = 0;
+            
+            } else {
+                memcpy (node->data, device->data, sizeof (struct msdos_specs));
+            }
+        
+        }
+        
+        *error = -ENOMEM;
+    
+    } else if ((scratch = kmalloc (disk->sector_size))) {
+    
+        if (!parent->read (parent, scratch, 0, 1)) {
+        
+            node = msdos_probe (parent, scratch);
+            
+            if (!node) {
+                dprintf ("[mount] msdos_probe rejected the boot sector\n");
+            }
+        
+        } else {
+        
+            dprintf ("[mount] backing disk boot sector read failed\n");
+            *error = -EIO;
+        
+        }
+        
+        kfree (scratch);
+    
+    } else {
+        *error = -ENOMEM;
+    }
+    
+    if (!node) {
+        return 0;
+    }
+    
+    node->parent = parent;
+    node->flags = INO_DIR;
+    node->refcount = 0;
+    node->check_and_mount = 0;
+    node->mount_root = node;
+    node->vfs_overlay = 0;
+    
+    *error = 0;
+    return node;
+
+}
+
+void msdos_unmount_device (struct fs_node *node) {
+
+    kfree (node->data);
+    kfree (node);
+
+}

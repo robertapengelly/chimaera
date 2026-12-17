@@ -32,6 +32,9 @@ extern ssize_t kgetdents64 (int fd, uintptr_t address, size_t count);
 extern int kftruncate (int __fd, off_t __length);
 extern int krename (uintptr_t old_path, uintptr_t new_path);
 
+extern int kmount (uintptr_t source, uintptr_t target, uintptr_t filesystemtype, uintptr_t flags, uintptr_t data);
+extern int kumount (uintptr_t target, int flags);
+
 extern int kmkdir (uintptr_t path, mode_t mode);
 extern int kremove (uintptr_t path, int directory);
 
@@ -313,6 +316,20 @@ static int handle_syscall_compat32 (struct regs *r) {
         
         }
         
+        case 0x15: {                    /* mount */
+        
+            r->rax = (uint32_t) kmount ((uint32_t) r->rbx, (uint32_t) r->rcx, (uint32_t) r->rdx, (uint32_t) r->rsi, (uint32_t) r->rdi);
+            break;
+        
+        }
+        
+        case 0x16: {                    /* umount */
+        
+            r->rax = (uint32_t) kumount ((uint32_t) r->rbx, 0);
+            break;
+        
+        }
+        
         case 0x1E: {                    /* utime */
         
             r->rax = (uint32_t) kutime ((uint32_t) r->rbx, (uint32_t) r->rcx, 1);
@@ -365,6 +382,13 @@ static int handle_syscall_compat32 (struct regs *r) {
         case 0x2A: {                    /* pipe */
         
             r->rax = (uint32_t) kpipe ((uint32_t) r->rbx);
+            break;
+        
+        }
+        
+        case 0x34: {                    /* umount2 */
+        
+            r->rax = (uint32_t) kumount ((uint32_t) r->rbx, (int) r->rcx);
             break;
         
         }
@@ -859,6 +883,20 @@ int handle_syscall (struct regs *r) {
         
         }
         
+        case 0xA5: {                    /* mount */
+        
+            r->rax = (uintptr_t) kmount (r->rdi, r->rsi, r->rdx, r->r10, r->r8);
+            break;
+        
+        }
+        
+        case 0xA6: {                    /* umount2 */
+        
+            r->rax = (uintptr_t) kumount (r->rdi, (int) r->rsi);
+            break;
+        
+        }
+        
         case 0xC9: {                    /* time */
         
             r->rax = (uintptr_t) syscall_time (r->rdi, 0);
@@ -1065,6 +1103,20 @@ static int handle_syscall (struct regs *r) {
         
         }
         
+        case 0x15: {                    /* mount */
+        
+            r->eax = (uintptr_t) kmount (r->ebx, r->ecx, r->edx, r->esi, r->edi);
+            break;
+        
+        }
+        
+        case 0x16: {                    /* umount */
+        
+            r->eax = (uintptr_t) kumount (r->ebx, 0);
+            break;
+        
+        }
+        
         case 0x1E: {                    /* utime */
         
             r->eax = (uintptr_t) kutime (r->ebx, r->ecx, 1);
@@ -1117,6 +1169,13 @@ static int handle_syscall (struct regs *r) {
         case 0x2A: {                    /* pipe */
         
             r->eax = kpipe (r->ebx);
+            break;
+        
+        }
+        
+        case 0x34: {                    /* umount2 */
+        
+            r->eax = (uintptr_t) kumount (r->ebx, (int) r->ecx);
             break;
         
         }
