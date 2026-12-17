@@ -10,6 +10,7 @@
 
 #include    <stdint.h>
 
+enum { RESET_IDLE, RESET_BAT, RESET_ID, RESET_DONE, RESET_ERROR };
 enum { NORMAL, WHEEL, WHEELS_BUTTON };
 
 int32_t mouse_x = 0;
@@ -24,6 +25,7 @@ static int mouse_ioapic_routed = 0;
 static int mouse_enabled = 0;
 
 static volatile uint32_t mouse_irq_counter = 0;
+static volatile int mouse_reset_state = RESET_IDLE;
 
 static volatile uint8_t mouse_reply = 0;
 static volatile uint8_t mouse_pending = 0;
@@ -137,6 +139,11 @@ static int mouse_handler (struct regs *r) {
         if (status & 0xC0) {
         
             mouse_packet_index = 0;
+            
+            if (mouse_reset_state == RESET_BAT || mouse_reset_state == RESET_ID) {
+                mouse_reset_state = RESET_ERROR;
+            }
+            
             continue;
         
         }
@@ -145,12 +152,28 @@ static int mouse_handler (struct regs *r) {
         
             if (mouse_pending == 0xF4 && data == 0xFA) {
                 mouse_enabled = 1;
+            } else if (mouse_pending == 0xFF && data == 0xFA) {
+                mouse_reset_state = RESET_BAT;
             }
             
             mouse_reply = data;
             mouse_pending = 0;
             mouse_irq_counter++;
             
+            continue;
+        
+        }
+        
+        if (mouse_reset_state == RESET_BAT) {
+        
+            mouse_reset_state = data == 0xAA ? RESET_ID : RESET_ERROR;
+            continue;
+        
+        }
+        
+        if (mouse_reset_state == RESET_ID) {
+        
+            mouse_reset_state = data == 0x00 ? RESET_DONE : RESET_ERROR;
             continue;
         
         }
@@ -268,6 +291,38 @@ static int mouse_write (uint8_t data) {
 
 }
 
+static int mouse_reset (void) {
+
+    uint64_t deadline;
+    int ret;
+    
+    mouse_reset_state = RESET_IDLE;
+    
+    if (!mouse_write (0xFF)) {
+        return 0;
+    }
+    
+    deadline = get_uptime_milliseconds () + 4000;
+    
+    while (mouse_reset_state == RESET_BAT || mouse_reset_state == RESET_ID) {
+    
+        if (get_uptime_milliseconds () >= deadline) {
+            break;
+        }
+        
+        __asm__ __volatile__ ("sti");
+        __asm__ __volatile__ ("hlt");
+        __asm__ __volatile__ ("cli");
+    
+    }
+    
+    ret = mouse_reset_state == RESET_DONE;
+    
+    mouse_reset_state = RESET_IDLE;
+    return ret;
+
+}
+
 void mouse_install (void) {
 
     uintptr_t flags = save_interrupts ();
@@ -323,7 +378,7 @@ void mouse_install (void) {
     }
     
     /* Tell the mouse to use default settings. */
-    if (!mouse_write (0xF5) || !mouse_write (0xF6)) {
+    if (!mouse_write (0xF5) || !mouse_reset ()) {
         goto disable_mouse;
     }
     
