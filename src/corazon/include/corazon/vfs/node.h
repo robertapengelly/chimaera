@@ -91,6 +91,9 @@ struct fs_node {
     
     struct fs_node *mount_root;
     uintptr_t mount_flags;
+    
+    const void *watch_fs;
+    uint64_t watch_id;
 
 };
 

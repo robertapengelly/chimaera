@@ -4,6 +4,7 @@
 #include    <corazon/tasking/irq.h>
 #include    <corazon/tasking/process.h>
 #include    <corazon/utils/misc.h>
+#include    <corazon/vfs/inotify.h>
 #include    <corazon/vfs/pipe.h>
 #include    <corazon/vfs/tty.h>
 #include    <corazon/vfs/vfs.h>
@@ -184,7 +185,7 @@ static void scheduler_link (struct thread *thread) {
         head = &g_sleep_head;
         tail = 0;
     
-    } else if (thread->state == TS_SELECT || thread->state == TS_PIPE || thread->state == TS_TTY) {
+    } else if (thread->state == TS_SELECT || thread->state == TS_PIPE || thread->state == TS_TTY || thread->state == TS_INOTIFY) {
     
         queue = THREAD_QUEUE_POLL;
         
@@ -244,7 +245,7 @@ void thread_set_state (struct thread *thread, enum thread_state state) {
     __asm__ __volatile__ ("cli");
     
     if (thread->state != state || (thread->scheduler_registered && thread != g_first_thread && !thread->scheduler_queue &&
-        (state == TS_RUN || (state == TS_SLEEP && thread->wake) || state == TS_SELECT || state == TS_PIPE || state == TS_TTY))) {
+        (state == TS_RUN || (state == TS_SLEEP && thread->wake) || state == TS_SELECT || state == TS_PIPE || state == TS_TTY || state == TS_INOTIFY))) {
     
         scheduler_unlink (thread);
         thread->state = state;
@@ -327,6 +328,8 @@ static void scheduler_update_waiting (struct thread *current) {
             kselect_update (thread);
             kpipe_update (thread);
             tty_update (thread);
+            
+            kinotify_update (thread);
         
         }
 

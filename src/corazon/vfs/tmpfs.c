@@ -2,6 +2,7 @@
  * @file            tmpfs.c
  *****************************************************************************/
 #include    <corazon/utils/misc.h>
+#include    <corazon/vfs/inotify.h>
 #include    <corazon/vfs/vfs.h>
 #include    <corazon/mmu.h>
 #include    <corazon/spin.h>
@@ -131,6 +132,7 @@ static struct tmpfs_entry *tmpfs_create (struct tmpfs_entry *parent, const char 
     parent->mtime = parent->ctime = entry->ctime;
     parent->children = entry;
     
+    inotify_notify (&tmpfs_mount, (uint64_t) parent->ino, IN_CREATE | (directory ? IN_ISDIR : 0), entry->name);
     return entry;
 
 }
@@ -307,6 +309,11 @@ static int tmpfs_write (void *data, void *buf, size_t count) {
     file->offset = end;
     
     entry->mtime = entry->ctime = tmpfs_time (entry->mtime);
+    
+    if (entry->parent) {
+        inotify_notify (&tmpfs_mount, (uint64_t) entry->parent->ino, IN_MODIFY, entry->name);
+    }
+    
     ret = (int) count;
     
 done:
@@ -374,9 +381,11 @@ static int tmpfs_truncate (void *data, off_t length) {
     
     spin_lock (&tmpfs_lock);
     
-    ret = tmpfs_resize (file->entry, (size_t) length);
-    spin_unlock (&tmpfs_lock);
+    if (!(ret = tmpfs_resize (file->entry, (size_t) length)) && file->entry->parent) {
+        inotify_notify (&tmpfs_mount, (uint64_t) file->entry->parent->ino, IN_MODIFY, file->entry->name);
+    }
     
+    spin_unlock (&tmpfs_lock);
     return ret;
 
 }
@@ -414,7 +423,16 @@ static int tmpfs_utime (void *data, int64_t atime, int64_t mtime) {
     
     file->entry->atime = atime;
     file->entry->mtime = mtime;
+    
     file->entry->ctime = tmpfs_time (file->entry->ctime);
+    
+    if (file->entry->parent) {
+        inotify_notify (&tmpfs_mount, (uint64_t) file->entry->parent->ino, IN_ATTRIB | (file->entry->directory ? IN_ISDIR : 0), file->entry->name);
+    }
+    
+    if (file->entry->directory) {
+        inotify_notify (&tmpfs_mount, (uint64_t) file->entry->ino, IN_ATTRIB, 0);
+    }
     
     spin_unlock (&tmpfs_lock);
     return 0;
@@ -541,7 +559,13 @@ static struct fs_node *tmpfs_open (void *data, const char *path, size_t depth, i
     }
     
     if ((flags & VFS_O_TRUNC) && access != VFS_O_RDONLY) {
+    
         tmpfs_resize (entry, 0);
+        
+        if (entry->parent) {
+            inotify_notify (&tmpfs_mount, (uint64_t) entry->parent->ino, IN_MODIFY, entry->name);
+        }
+    
     }
     
     memset (file, 0, sizeof (*file));
@@ -558,7 +582,11 @@ static struct fs_node *tmpfs_open (void *data, const char *path, size_t depth, i
     file->node.kutime = tmpfs_utime;
     
     if (entry->directory) {
+    
         file->node.readdir = tmpfs_readdir;
+        file->node.watch_fs = &tmpfs_mount;
+        file->node.watch_id = (uint64_t) entry->ino;
+    
     } else {
     
         file->node.kread = tmpfs_read;
@@ -629,6 +657,8 @@ static int tmpfs_remove (void *data, const char *path, size_t depth, int directo
     } else {
     
         tmpfs_detach (entry);
+        
+        inotify_delete (&tmpfs_mount, (uint64_t) parent->ino, (uint64_t) entry->ino, entry->directory, entry->name);
         tmpfs_release (entry);
         
         ret = 0;
@@ -645,11 +675,14 @@ done:
 static int tmpfs_rename (void *data, const char *old_path, size_t old_depth, const char *new_path, size_t new_depth, int directory) {
 
     struct tmpfs_entry *old_parent, *new_parent, *entry, *target, *p;
-    int ret;
     
-    (void) data;
+    char old_name[sizeof (entry->name)];
+    uint64_t replaced_id = 0;
+    
+    int ret, replaced = 0;
     
     spin_lock (&tmpfs_lock);
+    (void) data;
     
     if (!(old_parent = tmpfs_parent (&old_path, old_depth, &ret)) || !(new_parent = tmpfs_parent (&new_path, new_depth, &ret))) {
         goto done;
@@ -703,10 +736,15 @@ static int tmpfs_rename (void *data, const char *old_path, size_t old_depth, con
         
         }
         
+        replaced = 1;
+        replaced_id = (uint64_t) target->ino;
+        
         tmpfs_detach (target);
         tmpfs_release (target);
     
     }
+    
+    strcpy (old_name, entry->name);
     
     tmpfs_detach (entry);
     strcpy (entry->name, new_path);
@@ -717,6 +755,7 @@ static int tmpfs_rename (void *data, const char *old_path, size_t old_depth, con
     entry->ctime = new_parent->mtime = new_parent->ctime = tmpfs_time (entry->ctime);
     new_parent->children = entry;
     
+    inotify_rename (&tmpfs_mount, (uint64_t) old_parent->ino, old_name, (uint64_t) new_parent->ino, entry->name, (uint64_t) entry->ino, entry->directory, replaced, replaced_id);
     ret = 0;
     
 done:

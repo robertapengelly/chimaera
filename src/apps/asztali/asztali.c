@@ -1,6 +1,7 @@
 /******************************************************************************
  * @file            asztali.c
  *****************************************************************************/
+#include    <sys/inotify.h>
 #include    <sys/select.h>
 #include    <sys/stat.h>
 #include    <sys/wait.h>
@@ -285,6 +286,8 @@ static void create_entry (const char *path) {
     struct keyword_entry *ke;
     void *load_line_internal_data = NULL;
     
+    entry = 0;
+    
     if (!(fp = fopen (path, "r"))) {
         return;
     }
@@ -441,7 +444,7 @@ static void refresh_list (void) {
                 name = ent->name;
                 j = i;
                 
-                while (j && strcmp (((struct desktop_entry *) vec_entries.data[j - 1])->name, name) > 0) {
+                while (j && strcasecmp (((struct desktop_entry *) vec_entries.data[j - 1])->name, name) > 0) {
                 
                     vec_entries.data[j] = vec_entries.data[j - 1];
                     j--;
@@ -477,6 +480,7 @@ static int menu_hover_pending = 0;
 static int menu_active = -1;
 static int keyboard_fd = -1;
 
+static int applications_fd = -1;
 static size_t menu_click_item = 0;
 
 static int close_child (void) {
@@ -499,6 +503,103 @@ static int close_child (void) {
 
 }
 
+static void watch_applications (void) {
+
+    char **path;
+    
+    if (applications_fd >= 0) {
+        return;
+    }
+    
+    if ((applications_fd = inotify_init ()) < 0) {
+        return;
+    }
+    
+    if (applications_fd < FD_SETSIZE) {
+    
+        for (path = serach_paths; *path; path++) {
+        
+            if (inotify_add_watch (applications_fd, *path, IN_ONLYDIR | IN_CREATE | IN_DELETE | IN_MODIFY | IN_ATTRIB | IN_MOVE | IN_DELETE_SELF | IN_MOVE_SELF) < 0) {
+                break;
+            }
+        
+        }
+        
+        if (!*path) {
+            return;
+        }
+    
+    }
+    
+    close (applications_fd);
+    applications_fd = -1;
+
+}
+
+static int read_application_changes (void) {
+
+    unsigned char buffer[4096];
+    
+    struct inotify_event event;
+    int reset = 0;
+    
+    ssize_t length;
+    size_t offset = 0;
+    
+    length = read (applications_fd, buffer, sizeof (buffer));
+    
+    if (length < 0 && (errno == EINTR || errno == EAGAIN)) {
+        return 0;
+    }
+    
+    if (length <= 0) {
+        reset = 1;
+    } else {
+    
+        while (offset < (size_t) length) {
+        
+            if ((size_t) length - offset < sizeof (event)) {
+            
+                reset = 1;
+                break;
+            
+            }
+            
+            memcpy (&event, buffer + offset, sizeof (event));
+            offset += sizeof (event);
+            
+            if (event.len > (size_t) length - offset) {
+            
+                reset = 1;
+                break;
+            
+            }
+            
+            if (event.mask & (IN_IGNORED | IN_UNMOUNT | IN_DELETE_SELF | IN_MOVE_SELF | IN_Q_OVERFLOW)) {
+                reset = 1;
+            }
+            
+            offset += event.len;
+        
+        }
+    
+    }
+    
+    if (reset) {
+    
+        close (applications_fd);
+        applications_fd = -1;
+        
+        if (length > 0) {
+            watch_applications ();
+        }
+    
+    }
+    
+    return 1;
+
+}
+
 struct menu_entry *menu = 0;
 size_t count = 0;
 
@@ -509,7 +610,7 @@ static int read_key (void) {
     unsigned char ch;
     
     int active = menu_active;
-    int ret, status, result;
+    int ret, status, result, nfds;
     
     pid_t pid;
     size_t i;
@@ -589,10 +690,22 @@ static int read_key (void) {
         FD_ZERO (&readfds);
         FD_SET (keyboard_fd, &readfds);
         
+        nfds = keyboard_fd + 1;
+        
+        if (applications_fd >= 0) {
+        
+            FD_SET (applications_fd, &readfds);
+            
+            if (applications_fd >= nfds) {
+                nfds = applications_fd + 1;
+            }
+        
+        }
+        
         timeout.tv_sec = 0;
         timeout.tv_usec = 100000;
         
-        ret = select (keyboard_fd + 1, &readfds, 0, 0, running_children.length ? &timeout : 0);
+        ret = select (nfds, &readfds, 0, 0, running_children.length ? &timeout : 0);
         
         if (ret < 0 && errno == EINTR) {
             continue;
@@ -603,6 +716,31 @@ static int read_key (void) {
         }
         
         if (!ret) {
+            continue;
+        }
+        
+        if (applications_fd >= 0 && FD_ISSET (applications_fd, &readfds) && read_application_changes ()) {
+        
+            if (menu_active == 0 && !running_children.length) {
+            
+                ret = draw_menus (-1, 0) || zaslon_show_windows ();
+                menu_active = -1;
+                
+                if (ret) {
+                    return EOF;
+                }
+            
+            }
+            
+            refresh_list ();
+            
+            if (active >= 0 && menu_active != active) {
+                return KEY_MENU_CLOSED;
+            }
+        
+        }
+        
+        if (!FD_ISSET (keyboard_fd, &readfds)) {
             continue;
         }
         
@@ -850,7 +988,7 @@ static int draw_menus (int menu_index, size_t selected_item) {
     
     if (running_children.length == 0) {
     
-        if (menu_index == -1 && menu_active == 0) {
+        if (menu_index == -1 && menu_active == 0 && vec_entries.length) {
         
             if (zaslon_clear_region (0, 5, 22, vec_entries.length * 7)) {
                 return 1;
@@ -885,6 +1023,17 @@ static int draw_menus (int menu_index, size_t selected_item) {
             
             char *child_argv[4] = { 0 };
             int pid, ch;
+            
+            if (applications_fd < 0) {
+            
+                watch_applications ();
+                refresh_list ();
+            
+            }
+            
+            if (selected_item > vec_entries.length) {
+                selected_item = vec_entries.length;
+            }
             
             for (i = 0; i < vec_entries.length; i++) {
             
@@ -956,6 +1105,10 @@ static int draw_menus (int menu_index, size_t selected_item) {
                             if (!(pid = fork ())) {
                             
                                 close (keyboard_fd);
+                                
+                                if (applications_fd >= 0) {
+                                    close (applications_fd);
+                                }
                                 
                                 if (de->terminal) {
                                 
@@ -1091,7 +1244,7 @@ static int draw_menus (int menu_index, size_t selected_item) {
                             
                             }
                             
-                            if (selected_item == vec_entries.length) {
+                            if (vec_entries.length && selected_item == vec_entries.length) {
                                 selected_item = 1;
                             }
                             
@@ -1398,9 +1551,10 @@ int main (int argc, char **argv) {
     
     }
     
+    watch_applications ();
+    refresh_list ();
+    
     for (;;) {
-        
-        refresh_list ();
         
         while ((ch = read_key ()) != EOF) {
         
@@ -1508,6 +1662,10 @@ finish:
     
     if (keyboard_fd >= 0) {
         close (keyboard_fd);
+    }
+    
+    if (applications_fd >= 0) {
+        close (applications_fd);
     }
     
     return ret;

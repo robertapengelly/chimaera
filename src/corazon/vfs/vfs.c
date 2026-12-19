@@ -4,6 +4,7 @@
 #include    <corazon/tasking/process.h>
 #include    <corazon/utils/misc.h>
 #include    <corazon/utils/tree.h>
+#include    <corazon/vfs/inotify.h>
 #include    <corazon/vfs/msdos.h>
 #include    <corazon/vfs/vfs.h>
 #include    <corazon/console.h>
@@ -1110,8 +1111,9 @@ int vfs_unmount (const char *path) {
         ent->file = 0;
         
         prune_mount_node (entry);
-        msdos_unmount_device (node);
+        inotify_unmount (node);
         
+        msdos_unmount_device (node);
         ret = 0;
     
     }
@@ -1137,6 +1139,25 @@ struct fs_node *vfs_open_flags (const char *path, int flags, int *error) {
 
 struct fs_node *vfs_open_for_stat (const char *path, int *error) {
     return vfs_open_internal (path, 1, VFS_O_RDONLY, error);
+}
+
+int vfs_watch_directory (struct fs_node *node, const char *path, uint32_t mask) {
+
+    struct fs_node *directory;
+    int ret;
+    
+    spin_lock (&tmp_mount_lock);
+    
+    if ((directory = vfs_open_internal_locked (path, 1, VFS_O_RDONLY, &ret))) {
+    
+        ret = inotify_add_directory (node, directory, mask);
+        close_fs (directory);
+    
+    }
+    
+    spin_unlock (&tmp_mount_lock);
+    return ret;
+
 }
 
 static int vfs_mkdir_locked (const char *path, mode_t mode) {

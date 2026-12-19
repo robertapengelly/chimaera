@@ -3,6 +3,7 @@
  *****************************************************************************/
 #include    <corazon/storage/disk.h>
 #include    <corazon/utils/misc.h>
+#include    <corazon/vfs/inotify.h>
 #include    <corazon/vfs/msdos.h>
 #include    <corazon/vfs/node.h>
 #include    <corazon/spin.h>
@@ -847,6 +848,11 @@ __attribute__ ((packed)) struct msdos_node {
     
     struct msdos_node *open_next;
     struct fs_node *open_parent;
+    
+    const void *watch_fs;
+    uint32_t watch_parent;
+    
+    char watch_name[LFN_MAX + 1];
 
 };
 
@@ -1640,6 +1646,10 @@ done:
     
     this->fat_cache.sector = 0xFFFFFFFF;
     
+    if (!ret) {
+        inotify_notify (this->watch_fs, this->watch_parent, IN_MODIFY, this->watch_name);
+    }
+    
     spin_unlock (&tmp_seek_lock);
     spin_unlock (&tmp_read_lock);
     spin_unlock (&tmp_open_lock);
@@ -1825,6 +1835,10 @@ static int msdos_write (void *data, void *buf, size_t count) {
     
 done:
     
+    if (written) {
+        inotify_notify (this->watch_fs, this->watch_parent, IN_MODIFY, this->watch_name);
+    }
+    
     spin_unlock (&tmp_seek_lock);
     spin_unlock (&tmp_read_lock);
     spin_unlock (&tmp_open_lock);
@@ -1935,6 +1949,14 @@ static int msdos_utime (void *data, int64_t atime, int64_t mtime) {
     this->accessed_date = adate;
     this->modified_date = date;
     this->modified_time = clock;
+    
+    if (this->watch_name[0]) {
+        inotify_notify (this->watch_fs, this->watch_parent, IN_ATTRIB | (node->flags == INO_DIR ? IN_ISDIR : 0), this->watch_name);
+    }
+    
+    if (node->flags == INO_DIR) {
+        inotify_notify (this->watch_fs, this->start_cluster, IN_ATTRIB, 0);
+    }
     
     ret = 0;
 
@@ -2356,6 +2378,78 @@ static void msdos_append_utf8 (char *name, size_t *length, uint32_t code) {
 
 }
 
+static void msdos_entry_name (char *name, const struct msdos_dirent *fat_entry, const uint16_t *long_name) {
+
+    size_t i, j, length;
+    uint32_t code;
+    
+    name[0] = '\0';
+    length = 0;
+    
+    if (long_name) {
+    
+        for (i = 0; i < LFN_MAX; i++) {
+        
+            code = long_name[i];
+            
+            if (!code || code == 0xFFFF) {
+                break;
+            }
+            
+            if (code >= 0xD800 && code <= 0xDBFF && i + 1 < LFN_MAX && long_name[i + 1] >= 0xDC00 && long_name[i + 1] <= 0xDFFF) {
+                code = 0x10000 + ((code - 0xD800) << 10) + (long_name[++i] - 0xDC00);
+            } else if (code >= 0xD800 && code <= 0xDFFF) {
+                code = '?';
+            }
+            
+            msdos_append_utf8 (name, &length, code);
+        
+        }
+    
+    }
+    
+    if (!length) {
+    
+        for (j = 0; j < 8 && fat_entry->name[j] != ' '; j++) {
+        
+            code = fat_entry->name[j];
+            
+            if (j == 0 && code == 0x05) {
+                code = 0xE5;
+            }
+            
+            code = oem2uni ((uint16_t) code, 437);
+            
+            if (code >= 'A' && code <= 'Z' && (fat_entry->type & 0x08)) {
+                code += 'a' - 'A';
+            }
+            
+            msdos_append_utf8 (name, &length, code);
+        
+        }
+        
+        if (fat_entry->name[8] != ' ') {
+        
+            msdos_append_utf8 (name, &length, '.');
+            
+            for (j = 8; j < 11 && fat_entry->name[j] != ' '; j++) {
+            
+                code = oem2uni (fat_entry->name[j], 437);
+                
+                if (code >= 'A' && code <= 'Z' && (fat_entry->type & 0x10)) {
+                    code += 'a' - 'A';
+                }
+                
+                msdos_append_utf8 (name, &length, code);
+            
+            }
+        
+        }
+    
+    }
+    
+}
+
 static int msdos_readdir (void *data, uint32_t index, struct dirent *entry) {
 
     struct fs_node *node = (struct fs_node *) data;
@@ -2367,16 +2461,15 @@ static int msdos_readdir (void *data, uint32_t index, struct dirent *entry) {
     struct fat_cache_entry cache = { 0 };
     struct msdos_dirent *fat_entry;
     
+    uint32_t raw, sector, previous_sector = 0xFFFFFFFF;
     uint16_t long_name[LFN_MAX + 1];
     
-    uint32_t raw, sector, previous_sector = 0xFFFFFFFF;
     uint32_t cluster, cluster_index = 0, requested_cluster, end_cluster;
-    uint32_t entries_per_sector, sector_index, i, code;
+    uint32_t entries_per_sector, sector_index, i;
     
     uint8_t order = 0, checksum = 0, valid = 0;
     uint8_t *scratch = 0;
     
-    size_t length, j;
     int result = 0;
     
     if (!node || !(this = (struct msdos_node *) node->data) || !(node->flags & INO_DIR)) {
@@ -2529,70 +2622,7 @@ static int msdos_readdir (void *data, uint32_t index, struct dirent *entry) {
         
         }
         
-        entry->d_name[0] = '\0';
-        length = 0;
-        
-        if (valid && !order && checksum == sum_sfn (fat_entry->name)) {
-        
-            for (i = 0; i < LFN_MAX; i++) {
-            
-                code = long_name[i];
-                
-                if (!code || code == 0xFFFF) {
-                    break;
-                }
-                
-                if (code >= 0xD800 && code <= 0xDBFF && i + 1 < LFN_MAX && long_name[i + 1] >= 0xDC00 && long_name[i + 1] <= 0xDFFF) {
-                    code = 0x10000 + ((code - 0xD800) << 10) + (long_name[++i] - 0xDC00);
-                } else if (code >= 0xD800 && code <= 0xDFFF) {
-                    code = '?';
-                }
-                
-                msdos_append_utf8 (entry->d_name, &length, code);
-            
-            }
-        
-        }
-        
-        if (!length) {
-        
-            for (j = 0; j < 8 && fat_entry->name[j] != ' '; j++) {
-            
-                code = fat_entry->name[j];
-                
-                if (j == 0 && code == 0x05) {
-                    code = 0xE5;
-                }
-                
-                code = oem2uni ((uint16_t) code, 437);
-                
-                if (code >= 'A' && code <= 'Z' && (fat_entry->type & 0x08)) {
-                    code += 'a' - 'A';
-                }
-                
-                msdos_append_utf8 (entry->d_name, &length, code);
-            
-            }
-            
-            if (fat_entry->name[8] != ' ') {
-            
-                msdos_append_utf8 (entry->d_name, &length, '.');
-                
-                for (j = 8; j < 11 && fat_entry->name[j] != ' '; j++) {
-                
-                    code = oem2uni (fat_entry->name[j], 437);
-                    
-                    if (code >= 'A' && code <= 'Z' && (fat_entry->type & 0x10)) {
-                        code += 'a' - 'A';
-                    }
-                    
-                    msdos_append_utf8 (entry->d_name, &length, code);
-                
-                }
-            
-            }
-        
-        }
+        msdos_entry_name (entry->d_name, fat_entry, valid && !order && checksum == sum_sfn (fat_entry->name) ? long_name : 0);
         
         if (!strcmp (entry->d_name, ".") || !strcmp (entry->d_name, "..")) {
         
@@ -2698,10 +2728,12 @@ static struct fs_node *msdos_open_internal (void *data, const char *path, size_t
     struct msdos_dirent *de;
     
     size_t path_depth, sector_size;
-    size_t no_ents, i;
+    size_t no_ents, i, j;
     
-    uint32_t current_cluster, end_cluster;
-    uint8_t a, ord, sum, c;
+    uint32_t current_cluster, end_cluster, directory_cluster;
+    uint8_t a, ord, sum, c, name_order, name_checksum, name_valid;
+    
+    uint16_t long_name[LFN_MAX + 1];
     
     struct msdos_node *msdos_node = 0;
     void *scratch = 0;
@@ -2819,6 +2851,10 @@ retry:
         node->parent = parent;
         node->data = msdos_node;
         node->flags = INO_DIR;
+        node->watch_fs = root_node;
+        node->watch_id = msdos_node->start_cluster;
+        
+        msdos_node->watch_fs = root_node;
         node->kclose = msdos_close;
         node->kstat = msdos_stat;
         node->kstatfs = msdos_statfs;
@@ -2858,6 +2894,9 @@ retry:
         
         root_entries = this->root_entries;
         offset += this->hidden_sectors;
+        
+        directory_cluster = current_cluster;
+        name_order = name_checksum = name_valid = 0;
         
         for (;;) {
         
@@ -2931,6 +2970,8 @@ retry:
                 
                 if (c == 0xE5 || ((a & 0x08) && a != 15)) {
                 
+                    name_valid = 0;
+                    
                     if (entries) {
                         entries->count = 0;
                     }
@@ -2941,6 +2982,31 @@ retry:
                 
                     if (a == 15) {
                     
+                        uint8_t ordinal = c & 0x1F;
+                        
+                        if (c & 0x40) {
+                        
+                            name_valid = ordinal > 0 && ordinal <= 20;
+                            
+                            name_order = ordinal;
+                            name_checksum = de[i].csum;
+                            
+                            memset (long_name, 0xFF, sizeof (long_name));
+                        
+                        }
+                        
+                        if (!name_valid || ordinal != name_order || name_checksum != de[i].csum || ld_word ((uint8_t *) &de[i] + 26) != 0) {
+                            name_valid = 0;
+                        } else {
+                        
+                            for (j = 0; j < 13 && (ordinal - 1) * 13 + j < LFN_MAX; j++) {
+                                long_name[(ordinal - 1) * 13 + j] = ld_word ((uint8_t *) &de[i] + lfn_ofs[j]);
+                            }
+                            
+                            name_order--;
+                        
+                        }
+                        
                         if (entries && entries->count <= 20) {
                         
                             if (entries->count < 20) {
@@ -2984,6 +3050,7 @@ retry:
                         }
                         
                         ord = 0xff;
+                        name_valid = 0;
                     
                     }
                 
@@ -3061,6 +3128,9 @@ retry:
                 
                 if (*path) {
                 
+                    directory_cluster = current_cluster;
+                    name_valid = 0;
+                    
                     offset = (uint64_t) this->data_area + ((current_cluster - 2) * this->sectors_per_cluster);
                     offset += this->hidden_sectors;
                     
@@ -3110,6 +3180,11 @@ retry:
             msdos_node->dir_sector          = offset;
             msdos_node->dir_index           = (uint32_t) i;
             
+            msdos_node->watch_fs = root_node;
+            msdos_node->watch_parent = directory_cluster;
+            
+            msdos_entry_name (msdos_node->watch_name, &de[i], name_valid && !name_order && name_checksum == sum_sfn (de[i].name) ? long_name : 0);
+            
             if (!(msdos_node->scratch = kmalloc (MAX (msdos_node->sector_size, (size_t) disk->sector_size)))) {
             
                 *error = -ENOMEM;
@@ -3140,6 +3215,13 @@ retry:
             
             node->flags   = (a & ATTR_DIR) ? INO_DIR : INO_REG;
             node->readdir = (a & ATTR_DIR) ? msdos_readdir : 0;
+            
+            if (node->flags == INO_DIR) {
+            
+                node->watch_fs = root_node;
+                node->watch_id = msdos_node->start_cluster;
+            
+            }
             
             msdos_track_open (parent, msdos_node);
             kfree (scratch);
@@ -3627,6 +3709,8 @@ found:
     file->accessed_date = date;
     file->attributes    = attr;
     
+    msdos_entry_name (file->watch_name, (const struct msdos_dirent *) entry, needed > 1 ? dp->lfn : 0);
+    
     if (entries) {
     
         entries->count = needed - 1;
@@ -3771,6 +3855,15 @@ static struct fs_node *msdos_create (void *data, const char *path, size_t depth,
     
     *error = msdos_create_entry (parent, specs, directory->data, dp, file, attr, 0, 0);
     
+    if (!*error) {
+    
+        file->watch_fs = root_node;
+        file->watch_parent = ((struct msdos_node *) directory->data)->start_cluster;
+        
+        inotify_notify (file->watch_fs, file->watch_parent, IN_CREATE | (attr == ATTR_DIR ? IN_ISDIR : 0), file->watch_name);
+    
+    }
+    
     spin_unlock (&tmp_read_lock);
     spin_unlock (&tmp_open_lock);
     
@@ -3790,6 +3883,13 @@ static struct fs_node *msdos_create (void *data, const char *path, size_t depth,
     
     node->flags   = attr == ATTR_DIR ? INO_DIR : INO_REG;
     node->readdir = attr == ATTR_DIR ? msdos_readdir : 0;
+    
+    if (node->flags == INO_DIR) {
+    
+        node->watch_fs = root_node;
+        node->watch_id = file->start_cluster;
+    
+    }
     
     msdos_track_open (parent, file);
     msdos_close (directory);
@@ -4029,6 +4129,7 @@ static int msdos_remove (void *data, const char *path, size_t depth, int directo
         goto unlock;
     }
     
+    inotify_delete (file->watch_fs, file->watch_parent, file->start_cluster, node->flags == INO_DIR, file->watch_name);
     ret = msdos_free_chain (parent, &file->specs, &file->fat_cache, file->start_cluster);
 
 unlock:
@@ -4399,6 +4500,10 @@ static int msdos_rename (void *data, const char *old_path, size_t old_depth, con
         
             open->dir_sector = new_sector;
             open->dir_index = new_index;
+            
+            open->watch_parent = new_dir->start_cluster;
+            strcpy (open->watch_name, dest ? dest->watch_name : created.watch_name);
+            
             open->fat_cache.sector = 0xFFFFFFFF;
         
         }
@@ -4406,6 +4511,8 @@ static int msdos_rename (void *data, const char *old_path, size_t old_depth, con
     }
     
     spin_unlock (&tmp_close_lock);
+    inotify_rename (file->watch_fs, file->watch_parent, file->watch_name, new_dir->start_cluster, dest ? dest->watch_name : created.watch_name, file->start_cluster, node->flags == INO_DIR, dest != 0, dest ? dest->start_cluster : 0);
+    
     ret = 0;
     
     if (dest) {
@@ -4575,6 +4682,10 @@ static struct fs_node *msdos_open_flags (void *data, const char *path, size_t de
                 *error = msdos_free_chain (parent, &file->specs, &file->fat_cache, cluster);
             }
         
+        }
+        
+        if (!*error) {
+            inotify_notify (file->watch_fs, file->watch_parent, IN_MODIFY, file->watch_name);
         }
         
         spin_unlock (&tmp_read_lock);

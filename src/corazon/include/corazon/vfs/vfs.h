@@ -43,6 +43,8 @@ void vfs_install (void);
 int vfs_remove (const char *path, int directory);
 int vfs_mkdir (const char *path, mode_t mode);
 
+int vfs_watch_directory (struct fs_node *node, const char *path, uint32_t mask);
+
 int vfs_read (struct fs_node *node, void *buf, size_t count);
 int vfs_write (struct fs_node *node, void *buf, size_t count);
 

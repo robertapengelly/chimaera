@@ -25,7 +25,8 @@ enum thread_state {
     TS_UNINTERRUPTIBLE,
     TS_DEAD,
     TS_PIPE,
-    TS_TTY
+    TS_TTY,
+    TS_INOTIFY
 
 };
 
@@ -231,6 +232,15 @@ struct thread {
         size_t length;
     
     } tty_io;
+    
+    struct {
+    
+        struct fs_node *node;
+        
+        uintptr_t address;
+        size_t length;
+    
+    } inotify;
     
     struct Thread *next;
 

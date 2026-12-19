@@ -3,6 +3,7 @@
  *****************************************************************************/
 #include    <corazon/tasking/irq.h>
 #include    <corazon/tasking/process.h>
+#include    <corazon/vfs/inotify.h>
 #include    <corazon/vfs/pipe.h>
 #include    <corazon/regs.h>
 #include    <corazon/timer.h>
@@ -229,7 +230,7 @@ static int handle_syscall_compat32 (struct regs *r) {
         
             r->rax = (uint32_t) kread ((uint32_t) r->rbx, (void *) (uintptr_t) (uint32_t) r->rcx, (uint32_t) r->rdx);
             
-            if ((int32_t) r->rax == -EAGAIN && (thread_get_current ()->state == TS_WAITIO || thread_get_current ()->state == TS_PIPE || thread_get_current ()->state == TS_TTY)) {
+            if ((int32_t) r->rax == -EAGAIN && (thread_get_current ()->state == TS_WAITIO || thread_get_current ()->state == TS_PIPE || thread_get_current ()->state == TS_TTY || thread_get_current ()->state == TS_INOTIFY)) {
             
                 r->rax = 0;
                 schedule (r);
@@ -543,6 +544,27 @@ static int handle_syscall_compat32 (struct regs *r) {
         
         }
         
+        case 0x123: {                   /* inotify_init */
+        
+            r->rax = (uint32_t) kinotify_init ();
+            break;
+        
+        }
+        
+        case 0x124: {                   /* inotify_add_watch */
+        
+            r->rax = (uint32_t) kinotify_add_watch ((int32_t) r->rbx, (uint32_t) r->rcx, (uint32_t) r->rdx);
+            break;
+        
+        }
+        
+        case 0x125: {                   /* inotify_rm_watch */
+        
+            r->rax = (uint32_t) kinotify_rm_watch ((int32_t) r->rbx, (int32_t) r->rcx);
+            break;
+        
+        }
+        
         case 0x1000: {                  /* ipc_send */
         
             r->rax = ipc_send ((uint32_t) r->rbx, (const ipc_message_t *) r->rcx, r);
@@ -608,7 +630,7 @@ int handle_syscall (struct regs *r) {
         
             r->rax = kread (r->rdi, r->rsi, r->rdx);
             
-            if (r->rax == (uintptr_t) -EAGAIN && (thread_get_current ()->state == TS_WAITIO || thread_get_current ()->state == TS_PIPE || thread_get_current ()->state == TS_TTY)) {
+            if (r->rax == (uintptr_t) -EAGAIN && (thread_get_current ()->state == TS_WAITIO || thread_get_current ()->state == TS_PIPE || thread_get_current ()->state == TS_TTY || thread_get_current ()->state == TS_INOTIFY)) {
             
                 r->rax = 0;
                 schedule (r);
@@ -918,6 +940,27 @@ int handle_syscall (struct regs *r) {
         
         }
         
+        case 0xFD: {                   /* inotify_init */
+        
+            r->rax = (uintptr_t) kinotify_init ();
+            break;
+        
+        }
+        
+        case 0xFE: {                   /* inotify_add_watch */
+        
+            r->rax = (uintptr_t) kinotify_add_watch ((int) r->rdi, r->rsi, (uint32_t) r->rdx);
+            break;
+        
+        }
+        
+        case 0xFF: {                   /* inotify_rm_watch */
+        
+            r->rax = (uintptr_t) kinotify_rm_watch ((int) r->rdi, (int32_t) r->rsi);
+            break;
+        
+        }
+        
         case 0x1000: {                  /* ipc_send */
         
             r->rax = ipc_send ((uint32_t) r->rdi, (const ipc_message_t *) r->rsi, r);
@@ -1017,7 +1060,7 @@ static int handle_syscall (struct regs *r) {
         
             r->eax = kread (r->ebx, r->ecx, r->edx);
             
-            if (r->eax == (uintptr_t) -EAGAIN && (thread_get_current ()->state == TS_WAITIO || thread_get_current ()->state == TS_PIPE || thread_get_current ()->state == TS_TTY)) {
+            if (r->eax == (uintptr_t) -EAGAIN && (thread_get_current ()->state == TS_WAITIO || thread_get_current ()->state == TS_PIPE || thread_get_current ()->state == TS_TTY || thread_get_current ()->state == TS_INOTIFY)) {
             
                 r->eax = 0;
                 schedule (r);
@@ -1305,6 +1348,27 @@ static int handle_syscall (struct regs *r) {
         case 0x109: {                   /* clock_gettime */
         
             r->eax = (uintptr_t) syscall_clock_gettime ((int) r->ebx, r->ecx, 0);
+            break;
+        
+        }
+        
+        case 0x123: {                   /* inotify_init */
+        
+            r->eax = (uintptr_t) kinotify_init ();
+            break;
+        
+        }
+        
+        case 0x124: {                   /* inotify_add_watch */
+        
+            r->eax = (uintptr_t) kinotify_add_watch ((int) r->ebx, r->ecx, r->edx);
+            break;
+        
+        }
+        
+        case 0x125: {                   /* inotify_rm_watch */
+        
+            r->eax = (uintptr_t) kinotify_rm_watch ((int) r->ebx, (int32_t) r->ecx);
             break;
         
         }
