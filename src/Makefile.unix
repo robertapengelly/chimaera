@@ -114,6 +114,7 @@ endif
 	cp apps/pkg/pkgmgmr base/usr/bin/pkgmgmr
 #	cp apps/atto/atto base/usr/bin/atto
 	cp apps/diff/diff base/usr/bin/diff
+	cp apps/cmp/cmp base/usr/bin/cmp
 
 #	utils/dosfstools/mcopy -i $@ $(SRCDIR)/base/usr/share/applications/ikaye.desktop base/usr/share/applications/ikaye.desktop
 	cp $(SRCDIR)/base/usr/share/applications/terminal.desktop base/usr/share/applications/terminal.desktop
