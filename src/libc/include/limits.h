@@ -4,6 +4,8 @@
 #ifndef     _LIMITS_H
 #define     _LIMITS_H
 
+#define     RE_DUP_MAX                  255
+
 #define     CHAR_BIT                    8
 #define     UCHAR_MAX                   255
 

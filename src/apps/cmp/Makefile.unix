@@ -15,7 +15,7 @@ all: cmp
 clean:
 
 	for f in `find . -name '*.o'`; do if [ -f $$f ]; then rm -rf $$f; fi; done
-	for f in `find . -name '*.cmpt'`; do if [ -f $$f ]; then rm -rf $$f; fi; done
+	for f in `find . -name '*.lst'`; do if [ -f $$f ]; then rm -rf $$f; fi; done
 	for f in `find . -name '*.map'`; do if [ -f $$f ]; then rm -rf $$f; fi; done
 
 	if [ -f cmp ]; then rm -rf cmp; fi
@@ -27,7 +27,7 @@ cmp: $(OBJ)
 %.o: %.s
 
 	if [ ! -d $(patsubst %/, %, $(dir $@)) ]; then mkdir -p $(patsubst %/, %, $(dir $@)); fi
-	../../utils/binutils/sasm -f coff -D__I386__ -l $*.cmpt -o $@ $<
+	../../utils/binutils/sasm -f coff -D__I386__ -l $*.lst -o $@ $<
 
 %.s: %.c
 
@@ -37,4 +37,4 @@ cmp: $(OBJ)
 %.o: %.asm
 
 	if [ ! -d $(patsubst %/, %, $(dir $@)) ]; then mkdir -p $(patsubst %/, %, $(dir $@)); fi
-	../../utils/binutils/sasm -f coff -D__I386__ -l $*.cmpt -o $@ $<
+	../../utils/binutils/sasm -f coff -D__I386__ -l $*.lst -o $@ $<

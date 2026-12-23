@@ -15,7 +15,7 @@ all: cmp
 clean:
 
 	for /r %%f in (*.o) do ( if exist %%f ( del /q %%f ) )
-	for /r %%f in (*.cmpt) do ( if exist %%f ( del /q %%f ) )
+	for /r %%f in (*.lst) do ( if exist %%f ( del /q %%f ) )
 
 	if exist cmp ( del /q cmp )
 
@@ -26,7 +26,7 @@ cmp: $(OBJ)
 %.o: %.s
 
 	if not exist $(subst /,\,$(patsubst %/, %, $(dir $@))) ( mkdir $(subst /,\,$(patsubst %/, %, $(dir $@))) )
-	../../utils/binutils/sasm -f coff -l $*.cmpt -o $@ $<
+	../../utils/binutils/sasm -f coff -l $*.lst -o $@ $<
 
 %.s: %.c
 
@@ -36,4 +36,4 @@ cmp: $(OBJ)
 %.o: %.asm
 
 	if not exist $(subst /,\,$(patsubst %/, %, $(dir $@))) ( mkdir $(subst /,\,$(patsubst %/, %, $(dir $@))) )
-	../../utils/binutils/sasm -f coff -D__I386__ -l $*.cmpt -o $@ $<
+	../../utils/binutils/sasm -f coff -D__I386__ -l $*.lst -o $@ $<

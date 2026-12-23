@@ -65,7 +65,7 @@ void print_help (int exitval) {
         goto _exit;
     }
     
-    fprintf (stderr, "Usage: %s [option]... file1 file2n\n", program_name);
+    fprintf (stderr, "Usage: %s [option]... file1 file2\n", program_name);
     fprintf (stderr, "Options:\n\n");
     fprintf (stderr, "    -l, --verbose                 Output byte numbers and differing byte values.\n");
     fprintf (stderr, "\n");
