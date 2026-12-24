@@ -1,6 +1,9 @@
 /******************************************************************************
  * @file            grep.c
  *****************************************************************************/
+#include    <sys/stat.h>
+
+#include    <dirent.h>
 #include    <stdio.h>
 #include    <stdlib.h>
 #include    <string.h>
@@ -116,12 +119,115 @@ static int match (FILE *input, char *label, char *filename) {
 
 }
 
+static int recurse (const char *path) {
+
+    struct dirent *de;
+    DIR *dir;
+    
+    char *temp;
+    size_t len;
+    
+    struct stat stbuf;
+    FILE *input;
+    
+    char *filename;
+    int exit_status = NO_MATCH, file_status;
+    
+    if (!(dir = opendir (path))) {
+        return FAILURE;
+    }
+    
+    while ((de = readdir (dir))) {
+    
+        if (strcmp (de->d_name, ".") == 0 || strcmp (de->d_name, "..") == 0) {
+            continue;
+        }
+        
+        len = strlen (path);
+        
+        if (path[len - 1] == '/') {
+        
+            temp = xmalloc (len + strlen (de->d_name) + 1);
+            sprintf (temp, "%s%s", path, de->d_name);
+        
+        } else {
+        
+            temp = xmalloc (len + 1 + strlen (de->d_name) + 1);
+            sprintf (temp, "%s/%s", path, de->d_name);
+        
+        }
+        
+        if (stat (temp, &stbuf) < 0) {
+        
+            exit_status = FAILURE;
+            
+            free (temp);
+            continue;
+        
+        }
+        
+        if ((stbuf.st_mode & S_IFMT) == S_IFDIR) {
+        
+            file_status = recurse (temp);
+            
+            if (file_status == FAILURE || exit_status == NO_MATCH) {
+                exit_status = file_status;
+            }
+            
+            free (temp);
+            continue;
+        
+        }
+        
+        if ((stbuf.st_mode & S_IFMT) != S_IFREG) {
+        
+            free (temp);
+            continue;
+        
+        }
+        
+        filename = temp;
+        
+        if (filename[0] == '.' && filename[1] == '/') {
+            filename += 2;
+        }
+        
+        if (!(input = fopen (temp, "r"))) {
+        
+            exit_status = FAILURE;
+            
+            free (temp);
+            continue;
+        
+        }
+        
+        file_status = match (input, filename, filename);
+        
+        if (input != stdin) {
+            fclose (input);
+        }
+        
+        if (file_status == FAILURE || exit_status == NO_MATCH) {
+            exit_status = file_status;
+        }
+        
+        free (temp);
+    
+    }
+    
+    closedir (dir);
+    return exit_status;
+
+}
+
 int main (int argc, char **argv) {
 
     regex_t *expression;
     long i;
     
+    struct stat stbuf;
     FILE *input;
+    
     int exit_status = NO_MATCH, file_status;
     
     if (argc && *argv) {
@@ -155,33 +261,99 @@ int main (int argc, char **argv) {
     
     exit_status = NO_MATCH;
     
-    if (!state->nb_files) {
-        exit_status = match (stdin, NULL, "<stdin>");
-    }
+    if (HAS_FLAG ('r')) {
     
-    for (i = 0; i < state->nb_files; i++) {
-    
-        char *filename = state->files[i];
+        if (!state->nb_files) {
+            exit_status = recurse (".");
+        }
         
-        if (!strcmp (filename, "-")) {
-            input = stdin;
-        } else if (!(input = fopen (filename, "r"))) {
+        for (i = 0; i < state->nb_files; i++) {
         
-            report_at (program_name, 0, REPORT_ERROR, "couldn't open %s", filename);
+            char *filename = state->files[i];
             
-            exit_status = FAILURE;
-            continue;
+            if (strcmp (filename, "-") == 0) {
+            
+                file_status = match (stdin, state->nb_files > 1 ? filename : NULL, filename);
+                
+                if (file_status == FAILURE || exit_status == NO_MATCH) {
+                    exit_status = file_status;
+                }
+                
+                continue;
+            
+            }
+            
+            if (stat (filename, &stbuf) < 0) {
+            
+                exit_status = FAILURE;
+                continue;
+            
+            }
+            
+            if ((stbuf.st_mode & S_IFMT) == S_IFDIR) {
+            
+                file_status = recurse (filename);
+                
+                if (file_status == FAILURE || exit_status == NO_MATCH) {
+                    exit_status = file_status;
+                }
+                
+                continue;
+            
+            }
+            
+            if (!(input = fopen (filename, "r"))) {
+            
+                report_at (program_name, 0, REPORT_ERROR, "couldn't open %s", filename);
+                
+                exit_status = FAILURE;
+                continue;
+            
+            }
+            
+            file_status = match (input, state->nb_files > 1 ? filename : NULL, filename);
+            
+            if (input != stdin) {
+                fclose (input);
+            }
+            
+            if (file_status == FAILURE || exit_status == NO_MATCH) {
+                exit_status = file_status;
+            }
         
         }
-        
-        file_status = match (input, state->nb_files > 1 ? filename : NULL, filename);
-        
-        if (input != stdin) {
-            fclose (input);
+    
+    } else {
+    
+        if (!state->nb_files) {
+            exit_status = match (stdin, NULL, "<stdin>");
         }
         
-        if (file_status == FAILURE || exit_status == NO_MATCH) {
-            exit_status = file_status;
+        for (i = 0; i < state->nb_files; i++) {
+        
+            char *filename = state->files[i];
+            
+            if (strcmp (filename, "-") == 0) {
+                input = stdin;
+            } else if (!(input = fopen (filename, "r"))) {
+            
+                report_at (program_name, 0, REPORT_ERROR, "couldn't open %s", filename);
+                
+                exit_status = FAILURE;
+                continue;
+            
+            }
+            
+            file_status = match (input, state->nb_files > 1 ? filename : NULL, filename);
+            
+            if (input != stdin) {
+                fclose (input);
+            }
+            
+            if (file_status == FAILURE || exit_status == NO_MATCH) {
+                exit_status = file_status;
+            }
+        
         }
     
     }

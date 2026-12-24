@@ -250,7 +250,7 @@ void parse_args (int argc, char **argv, int optind) {
         
             switch (*r) {
             
-                case 'l':   case 'n':   case 's':   case 'v':
+                case 'l':   case 'n':   case 'r':   case 's':   case 'v':
                 
                     state->flags[*r - 'a'] = 1;
                     
