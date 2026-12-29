@@ -34,6 +34,10 @@ ntdll.def: $(ASMOBJ)
 	echo "    _ZwFreeVirtualMemory@16=_NtFreeVirtualMemory@16" >> $@
 	echo "    _NtOpenFile@24" >> $@
 	echo "    _ZwOpenFile@24=_NtOpenFile@24" >> $@
+	echo "    _NtQueryDirectoryFile@44" >> $@
+	echo "    _ZwQueryDirectoryFile@44=_NtQueryDirectoryFile@44" >> $@
+	echo "    _NtQueryFullAttributesFile@8" >> $@
+	echo "    _ZwQueryFullAttributesFile@8=_NtQueryFullAttributesFile@8" >> $@
 	echo "    _NtQueryInformationFile@20" >> $@
 	echo "    _ZwQueryInformationFile@20=_NtQueryInformationFile@20" >> $@
 	echo "    _NtQuerySystemTime@4" >> $@
@@ -46,6 +50,7 @@ ntdll.def: $(ASMOBJ)
 	echo "    _ZwTerminateProcess@8=_NtTerminateProcess@8" >> $@
 	echo "    _NtWriteFile@36" >> $@
 	echo "    _ZwWriteFile@36=_NtWriteFile@36" >> $@
+	echo "    _RtlGetCurrentDirectory_U@8" >> $@
 
 ntdll.dll: $(OBJ)
 

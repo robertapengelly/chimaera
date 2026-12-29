@@ -32,6 +32,9 @@ _NtClose@4:
     test    eax,    eax
     jnz     .failed
     
+    push    dword ptr [esp + 4]
+    call    ___directory_close@4
+    
     xor     eax,    eax
     ret     4
 

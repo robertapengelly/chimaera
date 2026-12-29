@@ -24,10 +24,16 @@ NtClose:
     mov     eax,    HEX (03)
     syscall
     
+    mov     rcx,    rdi
     pop     rdi
     
     test    rax,    rax
     jnz     .failed
+    
+    sub     rsp,    40
+    call    __directory_close
+    
+    add     rsp,    40
     
     xor     eax,    eax
     ret

@@ -101,11 +101,11 @@ static int match (FILE *input, char *label, char *filename) {
             status = MATCH;
             
             if (label) {
-                printf ("%s:", label);
+                printf ("\033[0;35m%s\033[0m:", label);
             }
             
             if (HAS_FLAG ('n')) {
-                printf ("%lu:", lineno);
+                printf ("\033[0;32m%lu\033[0m:", lineno);
             }
             
             printf ("%s\n", line);
