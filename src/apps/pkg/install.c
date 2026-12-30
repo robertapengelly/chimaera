@@ -269,7 +269,7 @@ static int install_file (struct pkg_reader *r, struct pkg_file *f, const char *d
     
     }
     
-    fd = open (path, O_WRONLY | O_CREAT | O_EXCL, 0755);
+    fd = open (path, O_WRONLY | O_CREAT | O_TRUNC, 0755);
     
     if (fd < 0) {
         goto done;

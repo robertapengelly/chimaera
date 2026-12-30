@@ -605,6 +605,116 @@ size_t count = 0;
 
 static int draw_menus (int menu_index, size_t selected_item);
 
+static uint32_t app_menu_root = 0, app_menu_owner = 0;
+static char app_menu_name[ZASLON_TEXT_MAX];
+
+static uint32_t app_menu_pid (const struct child_process *child) {
+    return app_menu_root == (uint32_t) child->pid && app_menu_owner ? app_menu_owner : (uint32_t) child->pid;
+}
+
+static const char *app_menu_title (const struct child_process *child) {
+    return app_menu_pid (child) != (uint32_t) child->pid ? app_menu_name : child->name;
+}
+
+static int read_app_menu_name (uint32_t pid, char *name, size_t size) {
+
+    char path[64], status[ZASLON_TEXT_MAX + sizeof ("Name:\t")], *end;
+    size_t length, i;
+    
+    struct desktop_entry *de;
+    const char *exec;
+    
+    FILE *fp;
+    
+    sprintf (path, "/proc/%lu/status", (unsigned long) pid);
+    
+    if (!(fp = fopen (path, "r"))) {
+        return 1;
+    }
+    
+    length = fread (status, 1, sizeof (status) - 1, fp);
+    fclose (fp);
+    
+    status[length] = '\0';
+    
+    if (strncmp (status, "Name:\t", sizeof ("Name:\t") - 1) || !(end = strchr (status, '\n'))) {
+        return 1;
+    }
+    
+    *end = '\0';
+    exec = status + sizeof ("Name:\t") - 1;
+    
+    if (!*exec) {
+        return 1;
+    }
+    
+    for (i = 0; i < vec_entries.length; i++) {
+    
+        const char *basename;
+        
+        de = (struct desktop_entry *) vec_entries.data[i];
+        basename = strrchr (de->exec, '/');
+        basename = basename ? basename + 1 : de->exec;
+        
+        if (!strcmp (basename, exec)) {
+        
+            exec = de->name;
+            break;
+        
+        }
+    
+    }
+    
+    snprintf (name, size, "%s", exec);
+    return 0;
+
+}
+
+static int refresh_app_menu (void) {
+
+    struct child_process *child;
+    
+    uintptr_t data[3] = { ZASLON_GET_APP_MENU, 0, 0 };
+    uint32_t owner;
+    
+    int ret;
+    
+    if (!running_children.length) {
+    
+        app_menu_root = 0;
+        app_menu_owner = 0;
+        
+        return 0;
+    
+    }
+    
+    child = (struct child_process *) running_children.data[running_children.length - 1];
+    data[1] = (uint32_t) child->pid;
+    
+    if (zaslon_request_data (data, 3, 0, 0) || data[1] > ZASLON_BATCH_MAX || (uint64_t) data[2] > UINT32_MAX) {
+        return 1;
+    }
+    
+    owner = data[2] ? (uint32_t) data[2] : (uint32_t) child->pid;
+    
+    if (app_menu_root == (uint32_t) child->pid && app_menu_owner == owner) {
+        return 0;
+    }
+    
+    if (owner != (uint32_t) child->pid && read_app_menu_name (owner, app_menu_name, sizeof (app_menu_name))) {
+        return 0;
+    }
+    
+    app_menu_root = (uint32_t) child->pid;
+    app_menu_owner = owner;
+    
+    ret = draw_menus (-1, 0) || zaslon_show_windows ();
+    menu_active = -1;
+    
+    return ret;
+
+}
+
 static int read_key (void) {
 
     unsigned char ch;
@@ -670,6 +780,10 @@ static int read_key (void) {
                 return EOF;
             }
         
+        }
+        
+        if (refresh_app_menu ()) {
+            return EOF;
         }
         
         if (active >= 0 && menu_active != active) {
@@ -835,11 +949,11 @@ static int register_menu_outside (size_t items, int (*handler) (void *)) {
     uint32_t buttons = ZASLON_BUTTON_LEFT | ZASLON_BUTTON_MIDDLE | ZASLON_BUTTON_RIGHT;
     size_t bottom = 5 + items * 7;
     
-    if (zaslon_register_click_handler (22, 0, 100 - 22, 100, buttons, handler, 0)) {
+    if (zaslon_register_click_handler (26, 0, 100 - 26, 100, buttons, handler, 0)) {
         return 1;
     }
     
-    if (bottom < 100 && zaslon_register_click_handler (0, bottom, 22, 100 - bottom, buttons, handler, 0)) {
+    if (bottom < 100 && zaslon_register_click_handler (0, bottom, 26, 100 - bottom, buttons, handler, 0)) {
         return 1;
     }
     
@@ -853,9 +967,9 @@ static int register_menu_hover (size_t items) {
     
     for (i = 0; i < items; i++) {
     
-        if (zaslon_register_mouse_enter_handler (0, (i * 7) + 5, 22, 7, handler_mouse_enter, (void *) (uintptr_t) (i + 1)) ||
-            zaslon_register_mouse_leave_handler (0, (i * 7) + 5, 22, 7, handler_mouse_leave, 0) ||
-            zaslon_register_click_handler (0, (i * 7) + 5, 22, 7, ZASLON_BUTTON_LEFT, handler_menu_click, (void *) (uintptr_t) (i + 1))) {
+        if (zaslon_register_mouse_enter_handler (0, (i * 7) + 5, 26, 7, handler_mouse_enter, (void *) (uintptr_t) (i + 1)) ||
+            zaslon_register_mouse_leave_handler (0, (i * 7) + 5, 26, 7, handler_mouse_leave, 0) ||
+            zaslon_register_click_handler (0, (i * 7) + 5, 26, 7, ZASLON_BUTTON_LEFT, handler_menu_click, (void *) (uintptr_t) (i + 1))) {
             return 1;
         }
         
@@ -877,9 +991,9 @@ static int unregister_menu_hover (void) {
     
     for (i = 0; i < menu_hover_count; i++) {
     
-        if (zaslon_register_mouse_enter_handler (0, (i * 7) + 5, 22, 7, 0, 0) ||
-            zaslon_register_mouse_leave_handler (0, (i * 7) + 5, 22, 7, 0, 0) ||
-            zaslon_register_click_handler (0, (i * 7) + 5, 22, 7, ZASLON_BUTTON_LEFT, 0, 0)) {
+        if (zaslon_register_mouse_enter_handler (0, (i * 7) + 5, 26, 7, 0, 0) ||
+            zaslon_register_mouse_leave_handler (0, (i * 7) + 5, 26, 7, 0, 0) ||
+            zaslon_register_click_handler (0, (i * 7) + 5, 26, 7, ZASLON_BUTTON_LEFT, 0, 0)) {
             return 1;
         }
     
@@ -914,7 +1028,7 @@ static int draw_main_menu_hover (size_t i, int hover) {
             return 0;
         }
         
-        name = ((struct child_process *) running_children.data[running_children.length - 1])->name;
+        name = app_menu_title ((struct child_process *) running_children.data[running_children.length - 1]);
     
     } else {
     
@@ -926,7 +1040,7 @@ static int draw_main_menu_hover (size_t i, int hover) {
     
     }
     
-    return zaslon_clear_region (i * 22, 0, 22, 5) || zaslon_create_window_aligned (i * 22, 0, 22, 5, hover ? 0x36343B : ZASLON_TRANSPARENT, hover ? 0xE6E1E5 : 0xDEDEDE, name, ZASLON_ALIGN_CENTER) || zaslon_show_windows ();
+    return zaslon_clear_region (i * 26, 0, 26, 5) || zaslon_create_window_aligned (i * 26, 0, 26, 5, hover ? 0x36343B : ZASLON_TRANSPARENT, hover ? 0xE6E1E5 : 0xDEDEDE, name, ZASLON_ALIGN_CENTER) || zaslon_show_windows ();
 
 }
 
@@ -944,7 +1058,7 @@ static int handler_main_menu_click (void *context) {
     
     }
     
-    if (zaslon_grab_input (1)) {
+    if (refresh_app_menu () || zaslon_grab_input (1)) {
         return 1;
     }
     
@@ -954,7 +1068,7 @@ static int handler_main_menu_click (void *context) {
     
         child = (struct child_process *) running_children.data[running_children.length - 1];
         
-        if (zaslon_get_app_menu (child->pid, &menu, &count)) {
+        if (zaslon_get_app_menu (app_menu_pid (child), &menu, &count)) {
             return 1;
         }
     
@@ -988,9 +1102,20 @@ static int draw_menus (int menu_index, size_t selected_item) {
     
     if (running_children.length == 0) {
     
-        if (menu_index == -1 && menu_active == 0 && vec_entries.length) {
+        if (menu_index == -1 && menu) {
         
-            if (zaslon_clear_region (0, 5, 22, vec_entries.length * 7)) {
+            if (count && zaslon_clear_region (0, 5, 26, count * 7)) {
+                return 1;
+            }
+            
+            free (menu);
+            
+            menu = 0;
+            count = 0;
+        
+        } else if (menu_index == -1 && menu_active == 0 && vec_entries.length) {
+        
+            if (zaslon_clear_region (0, 5, 26, vec_entries.length * 7)) {
                 return 1;
             }
         
@@ -1002,16 +1127,16 @@ static int draw_menus (int menu_index, size_t selected_item) {
         
             active = menu_index >= 0 && (size_t) menu_index == i;
             
-            if (zaslon_clear_region (i * 22, 0, 22, 5) || zaslon_create_window_aligned (i * 22, 0, 22, 5, active ? 0xFFFBFE : ZASLON_TRANSPARENT, active ? 0x1C1B1F : 0xDEDEDE, menu_titles[i], ZASLON_ALIGN_CENTER)) {
+            if (zaslon_clear_region (i * 26, 0, 26, 5) || zaslon_create_window_aligned (i * 26, 0, 26, 5, active ? 0xFFFBFE : ZASLON_TRANSPARENT, active ? 0x1C1B1F : 0xDEDEDE, menu_titles[i], ZASLON_ALIGN_CENTER)) {
                 return 1;
             }
             
-            if (zaslon_register_click_handler (i * 22, 0, 22, 5, ZASLON_BUTTON_LEFT, handler_main_menu_click, i)) {
+            if (zaslon_register_click_handler (i * 26, 0, 26, 5, ZASLON_BUTTON_LEFT, handler_main_menu_click, i)) {
                 return 1;
             }
             
-            if (zaslon_register_mouse_enter_handler (i * 22, 0, 22, 5, handler_main_menu_enter, (void *) (uintptr_t) i) ||
-                zaslon_register_mouse_leave_handler (i * 22, 0, 22, 5, handler_main_menu_leave, (void *) (uintptr_t) i)) {
+            if (zaslon_register_mouse_enter_handler (i * 26, 0, 26, 5, handler_main_menu_enter, (void *) (uintptr_t) i) ||
+                zaslon_register_mouse_leave_handler (i * 26, 0, 26, 5, handler_main_menu_leave, (void *) (uintptr_t) i)) {
                 return 1;
             }
         
@@ -1039,7 +1164,7 @@ static int draw_menus (int menu_index, size_t selected_item) {
             
                 de = (struct desktop_entry *) vec_entries.data[i];
                 
-                if (zaslon_clear_region (0, (i * 7) + 5, 22, 7) || draw_menu_label (0, (i * 7) + 5, 22, 7, 0x1C1B1F, 0xDEDEDE, de->name)) {
+                if (zaslon_clear_region (0, (i * 7) + 5, 26, 7) || draw_menu_label (0, (i * 7) + 5, 26, 7, 0x1C1B1F, 0xDEDEDE, de->name)) {
                     return 1;
                 }
             
@@ -1055,7 +1180,7 @@ static int draw_menus (int menu_index, size_t selected_item) {
                 
                     de = (struct desktop_entry *) vec_entries.data[previous_item - 1];
                     
-                    if (zaslon_clear_region (0, ((previous_item - 1) * 7) + 5, 22, 7) || draw_menu_label (0, ((previous_item - 1) * 7) + 5, 22, 7, 0x1C1B1F, 0xDEDEDE, de->name)) {
+                    if (zaslon_clear_region (0, ((previous_item - 1) * 7) + 5, 26, 7) || draw_menu_label (0, ((previous_item - 1) * 7) + 5, 26, 7, 0x1C1B1F, 0xDEDEDE, de->name)) {
                         return 1;
                     }
                 
@@ -1065,7 +1190,7 @@ static int draw_menus (int menu_index, size_t selected_item) {
                 
                     de = (struct desktop_entry *) vec_entries.data[selected_item - 1];
                     
-                    if (zaslon_clear_region (0, ((selected_item - 1) * 7) + 5, 22, 7) || draw_menu_label (0, ((selected_item - 1) * 7) + 5, 22, 7, 0x36343B, 0xE6E1E5, de->name)) {
+                    if (zaslon_clear_region (0, ((selected_item - 1) * 7) + 5, 26, 7) || draw_menu_label (0, ((selected_item - 1) * 7) + 5, 26, 7, 0x36343B, 0xE6E1E5, de->name)) {
                         return 1;
                     }
                 
@@ -1092,7 +1217,7 @@ static int draw_menus (int menu_index, size_t selected_item) {
                         
                         count = vec_entries.length;
                         
-                        if ((count && zaslon_clear_region (0, 5, 22, count * 7)) || draw_menus (-1, 0) || zaslon_show_windows ()) {
+                        if ((count && zaslon_clear_region (0, 5, 26, count * 7)) || draw_menus (-1, 0) || zaslon_show_windows ()) {
                             return 1;
                         }
                         
@@ -1285,7 +1410,7 @@ static int draw_menus (int menu_index, size_t selected_item) {
     
     if (menu && count > 0 && menu_index == -1) {
     
-        if (zaslon_clear_region (menu_active * 22, 5, 22, count * 7)) {
+        if (zaslon_clear_region (menu_active * 26, 5, 26, count * 7)) {
             return 1;
         }
         
@@ -1298,18 +1423,20 @@ static int draw_menus (int menu_index, size_t selected_item) {
     
     child = running_children.data[running_children.length - 1];
     
-    if (zaslon_clear_region (0, 0, 22, 5) || zaslon_create_window_aligned (0, 0, 22, 5, active ? 0xFFFBFE : ZASLON_TRANSPARENT, active ? 0x1C1B1F : 0xDEDEDE, child->name, ZASLON_ALIGN_CENTER)) {
+    if (zaslon_clear_region (0, 0, 26, 5) || zaslon_create_window_aligned (0, 0, 26, 5, active ? 0xFFFBFE : ZASLON_TRANSPARENT, active ? 0x1C1B1F : 0xDEDEDE, app_menu_title (child), ZASLON_ALIGN_CENTER)) {
         return 1;
     }
     
     if (menu && count > 0) {
     
         int ch, ret, result;
+        
+        uint32_t owner = app_menu_pid (child);
         pid_t pid = child->pid;
         
         for (i = 0; i < count; i++) {
         
-            if (zaslon_clear_region (0, (i * 7) + 5, 22, 7) || draw_menu_label (0, (i * 7) + 5, 22, 7, 0x1C1B1F, 0xDEDEDE, menu[i].name)) {
+            if (zaslon_clear_region (0, (i * 7) + 5, 26, 7) || draw_menu_label (0, (i * 7) + 5, 26, 7, 0x1C1B1F, 0xDEDEDE, menu[i].name)) {
                 return 1;
             }
         
@@ -1323,7 +1450,7 @@ static int draw_menus (int menu_index, size_t selected_item) {
         
             if (previous_item > 0) {
             
-                if (zaslon_clear_region (0, ((previous_item - 1) * 7) + 5, 22, 7) || draw_menu_label (0, ((previous_item - 1) * 7) + 5, 22, 7, 0x1C1B1F, 0xDEDEDE, menu[previous_item - 1].name)) {
+                if (zaslon_clear_region (0, ((previous_item - 1) * 7) + 5, 26, 7) || draw_menu_label (0, ((previous_item - 1) * 7) + 5, 26, 7, 0x1C1B1F, 0xDEDEDE, menu[previous_item - 1].name)) {
                     return 1;
                 }
             
@@ -1331,7 +1458,7 @@ static int draw_menus (int menu_index, size_t selected_item) {
             
             if (selected_item > 0) {
             
-                if (zaslon_clear_region (0, ((selected_item - 1) * 7) + 5, 22, 7) || draw_menu_label (0, ((selected_item - 1) * 7) + 5, 22, 7, 0x36343B, 0xE6E1E5, menu[selected_item - 1].name)) {
+                if (zaslon_clear_region (0, ((selected_item - 1) * 7) + 5, 26, 7) || draw_menu_label (0, ((selected_item - 1) * 7) + 5, 26, 7, 0x36343B, 0xE6E1E5, menu[selected_item - 1].name)) {
                     return 1;
                 }
             
@@ -1356,7 +1483,7 @@ static int draw_menus (int menu_index, size_t selected_item) {
                         continue;
                     }
                     
-                    if (zaslon_clear_region (0, 5, 22, count * 7) || draw_menus (-1, 0) || zaslon_show_windows ()) {
+                    if (zaslon_clear_region (0, 5, 26, count * 7) || draw_menus (-1, 0) || zaslon_show_windows ()) {
                         return 1;
                     }
                     
@@ -1366,7 +1493,7 @@ static int draw_menus (int menu_index, size_t selected_item) {
                         return 0;
                     }
                     
-                    ret = zaslon_call_app_menu ((uint32_t) pid, selected_item - 1, &result);
+                    ret = zaslon_call_app_menu (owner, selected_item - 1, &result);
                     
                     if (ret == ZASLON_MENU_NO_RESULT) {
                         return 0;
@@ -1606,7 +1733,7 @@ int main (int argc, char **argv) {
                 
                 if (ch == 'P' && length == sizeof (sequence) && sequence[0] == '1' && sequence[1] == ';' && sequence[2] == '3') {
                 
-                    if (zaslon_grab_input (1)) {
+                    if (refresh_app_menu () || zaslon_grab_input (1)) {
                     
                         ret = 1;
                         goto finish;
@@ -1619,7 +1746,7 @@ int main (int argc, char **argv) {
                     
                         child = (struct child_process *) running_children.data[running_children.length - 1];
                         
-                        if (zaslon_get_app_menu (child->pid, &menu, &count)) {
+                        if (zaslon_get_app_menu (app_menu_pid (child), &menu, &count)) {
                         
                             ret = 1;
                             goto finish;

@@ -797,6 +797,36 @@ static int get_parent_pid (uint32_t pid, uint32_t *parent) {
 
 }
 
+static int is_descendant (uint32_t pid, uint32_t parent) {
+
+    while (pid && !get_parent_pid (pid, &pid)) {
+    
+        if (pid == parent) {
+            return 1;
+        }
+    
+    }
+    
+    return 0;
+
+}
+
+static struct zaslon_client *find_app_menu_client (struct zaslon_client *root) {
+
+    struct zaslon_client *client, *target = root;
+    
+    for (client = root->next; client; client = client->next) {
+    
+        if (client->app_menu_count && is_descendant (client->pid, root->pid)) {
+            target = client;
+        }
+    
+    }
+    
+    return target;
+
+}
+
 static int initialize_client_bounds (struct zaslon_client *client, const display_info_t *info, uint32_t pid) {
 
     struct zaslon_client *parent;
@@ -2039,29 +2069,48 @@ int main (int argc, char **argv) {
         } else if (fd >= 0 && client && message.data_count == 3 && data[0] == ZASLON_GET_APP_MENU && !message.size && data[1] && data[1] <= UINT32_MAX && data[2] <= ZASLON_BATCH_MAX) {
         
             struct zaslon_client *target = find_client ((uint32_t) data[1]);
-            data[1] = 0;
             
-            if (target) {
+            if (!data[2]) {
             
-                data[1] = target->app_menu_size;
+                if (target && target->parent_pid == client->pid) {
+                    target = find_app_menu_client (target);
+                }
                 
-                if (data[2] >= data[1]) {
+                data[1] = target ? target->app_menu_size : 0;
+                data[2] = target ? target->pid : 0;
                 
-                    reply_buffer = target->app_menu;
-                    reply_size = target->app_menu_size;
+                ret = 0;
+                reply_count = 3;
+            
+            } else {
+            
+                data[1] = 0;
+                
+                if (target) {
+            
+                    data[1] = target->app_menu_size;
+                    
+                    if (data[2] >= data[1]) {
+                    
+                        reply_buffer = target->app_menu;
+                        reply_size = target->app_menu_size;
+                    
+                    }
                 
                 }
+                
+                ret = 0;
+                reply_count = 2;
             
             }
-            
-            ret = 0;
-            reply_count = 2;
         
         } else if (fd >= 0 && client && message.data_count == 3 && data[0] == ZASLON_CALL_APP_MENU && !message.size && data[1] && data[1] <= UINT32_MAX) {
         
             struct zaslon_client *target = find_client ((uint32_t) data[1]);
             
-            if (target && target != client && target->parent_pid == client->pid && data[2] < target->app_menu_count && target->menu_state == MENU_IDLE) {
+            if (!target) {
+                ret = 0;
+            } else if (target != client && (target->parent_pid == client->pid || is_descendant (target->pid, client->pid)) && data[2] < target->app_menu_count && target->menu_state == MENU_IDLE) {
             
                 target->menu_caller = client->pid;
                 target->menu_index = data[2];

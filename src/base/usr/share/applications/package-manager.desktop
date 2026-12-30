@@ -1,0 +1,5 @@
+[Desktop Entry]
+Type=Application
+Name=Package Manager
+Exec=/usr/bin/pkgmgr
+Terminal=false

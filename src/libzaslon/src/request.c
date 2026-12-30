@@ -651,6 +651,10 @@ int zaslon_request_data (uintptr_t *data, size_t count, const void *buffer, size
     
     }
     
+    if (count == 3 && data[0] == ZASLON_GET_APP_MENU && !data[2] && !size) {
+        return zaslon_send_request (data, count, buffer, size, 3);
+    }
+    
     if (count == 3 && data[0] == ZASLON_GET_PIXEL_ASPECT) {
         return zaslon_send_request (data, count, buffer, size, 3);
     }

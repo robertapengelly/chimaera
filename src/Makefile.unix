@@ -107,17 +107,17 @@ endif
 	cp apps/terminal/terminal base/usr/bin/terminal
 #	cp apps/ikaye/ikaye base/usr/bin/ikaye
 	cp apps/startx/startx base/usr/bin/startx
-	cp apps/printenv/printenv base/usr/bin/printenv
 	cp apps/env/env base/usr/bin/env
 	cp apps/find/find base/usr/bin/find
 	cp apps/pkg/pkg base/usr/bin/pkg
-	cp apps/pkg/pkgmgmr base/usr/bin/pkgmgmr
+	cp apps/pkg/pkgmgr base/usr/bin/pkgmgr
 #	cp apps/atto/atto base/usr/bin/atto
 	cp apps/diff/diff base/usr/bin/diff
 	cp apps/cmp/cmp base/usr/bin/cmp
 	cp apps/grep/grep base/usr/bin/grep
 
 #	utils/dosfstools/mcopy -i $@ $(SRCDIR)/base/usr/share/applications/ikaye.desktop base/usr/share/applications/ikaye.desktop
+	cp $(SRCDIR)/base/usr/share/applications/package-manager.desktop base/usr/share/applications/package-manager.desktop
 	cp $(SRCDIR)/base/usr/share/applications/terminal.desktop base/usr/share/applications/terminal.desktop
 
 #	cp $(SRCDIR)/base/usr/share/icons/start.png base/usr/share/icons/start.png
@@ -214,6 +214,14 @@ ifeq ($(ARCH),AMD64)
 	echo "description = Lightweight build automation tool" >> amd64/extras/make.txt
 	echo "file apps/make/make /usr/bin/make" >> amd64/extras/make.txt
 
+	if [ -f amd64/extras/printenv.txt ]; then rm -rf amd64/extras/printenv.txt; fi
+
+	echo "name = printenv" >> amd64/extras/printenv.txt
+	echo "version = 1.0" >> amd64/extras/printenv.txt
+	echo "arch = i386" >> amd64/extras/printenv.txt
+	echo "description = Display environment variables" >> amd64/extras/printenv.txt
+	echo "file apps/printenv/printenv base/usr/bin/printenv" >> amd64/extras/printenv.txt
+
 	utils/dosfstools/mkdosfs --sectors 2880 -F 12 amd64/extras.img
 
 	utils/pkg/pkg amd64/extras/atto.txt amd64/extras/atto.pkg
@@ -236,6 +244,9 @@ ifeq ($(ARCH),AMD64)
 
 	utils/pkg/pkg amd64/extras/make.txt amd64/extras/make.pkg
 	utils/dosfstools/mcopy -i amd64/extras.img amd64/extras/make.pkg ::
+
+	utils/pkg/pkg amd64/extras/printenv.txt amd64/extras/printenv.pkg
+	utils/dosfstools/mcopy -i amd64/extras.img amd64/extras/printenv.pkg ::
 else
 	if [ ! -d "i386" ]; then mkdir -p "i386"; fi
 	if [ ! -d "i386/extras" ]; then mkdir -p "i386/extras"; fi
@@ -289,11 +300,21 @@ else
 	echo "description = Lightweight ZIP decompressor" >> i386/extras/unzip.txt
 	echo "file apps/unzip/unzip /usr/bin/unzip" >> i386/extras/unzip.txt
 
+	if [ -f i386/extras/make.txt ]; then rm -rf i386/extras/make.txt; fi
+
 	echo "name = make" >> i386/extras/make.txt
 	echo "version = 1.0" >> i386/extras/make.txt
 	echo "arch = i386" >> i386/extras/make.txt
 	echo "description = Lightweight build automation tool" >> i386/extras/make.txt
 	echo "file apps/make/make /usr/bin/make" >> i386/extras/make.txt
+
+	if [ -f i386/extras/printenv.txt ]; then rm -rf i386/extras/printenv.txt; fi
+
+	echo "name = printenv" >> i386/extras/printenv.txt
+	echo "version = 1.0" >> i386/extras/printenv.txt
+	echo "arch = i386" >> i386/extras/printenv.txt
+	echo "description = Display environment variables" >> i386/extras/printenv.txt
+	echo "file apps/printenv/printenv base/usr/bin/printenv" >> i386/extras/printenv.txt
 
 	utils/dosfstools/mkdosfs --sectors 2880 -F 12 i386/extras.img
 
@@ -317,6 +338,9 @@ else
 
 	utils/pkg/pkg i386/extras/make.txt i386/extras/make.pkg
 	utils/dosfstools/mcopy -i i386/extras.img i386/extras/make.pkg ::
+
+	utils/pkg/pkg i386/extras/printenv.txt i386/extras/printenv.pkg
+	utils/dosfstools/mcopy -i i386/extras.img i386/extras/printenv.pkg ::
 endif
 
 ifeq ($(ARCH),AMD64)
