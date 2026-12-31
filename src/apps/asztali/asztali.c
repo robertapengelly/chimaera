@@ -8,6 +8,7 @@
 
 #include    <ctype.h>
 #include    <dirent.h>
+#include    <fcntl.h>
 #include    <errno.h>
 #include    <signal.h>
 #include    <stddef.h>
@@ -1627,7 +1628,7 @@ static int draw_menus (int menu_index, size_t selected_item) {
 int main (int argc, char **argv) {
 
     struct child_process *child;
-    int ret = 0, ch;
+    int ret = 0, ch, fd;
     
     if (find_process ("asztali")) {
         return 0;
@@ -1635,6 +1636,21 @@ int main (int argc, char **argv) {
     
     (void) argc;
     (void) argv;
+    
+    if ((fd = open ("/dev/null", O_WRONLY)) < 0) {
+        return 1;
+    }
+    
+    if ((fd != STDOUT_FILENO && dup2 (fd, STDOUT_FILENO) < 0) || (fd != STDERR_FILENO && dup2 (fd, STDERR_FILENO) < 0)) {
+    
+        close (fd);
+        return 1;
+    
+    }
+    
+    if (fd != STDOUT_FILENO && fd != STDERR_FILENO) {
+        close (fd);
+    }
     
     if (zaslon_initialize ()) {
         return 1;

@@ -2,4 +2,4 @@ name = printenv
 version = 1.0
 arch = i386
 description = Display environment variables
-file apps/printenv/printenv base/usr/bin/printenv
+file apps/printenv/printenv /usr/bin/printenv

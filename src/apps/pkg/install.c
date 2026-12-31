@@ -228,7 +228,7 @@ static uint32_t update_crc (uint32_t crc, const unsigned char *data, size_t size
 
 }
 
-static int install_file (struct pkg_reader *r, struct pkg_file *f, const char *directory, int last) {
+static int install_file (struct pkg_reader *r, struct pkg_file *f, const char *directory, int last, uint64_t total, pkg_progress_callback progress, void *context) {
 
     size_t prefix = strlen (directory), length = strlen (f->dest), count;
     
@@ -296,6 +296,10 @@ static int install_file (struct pkg_reader *r, struct pkg_file *f, const char *d
         
         crc = update_crc (crc, buf, count);
         remaining -= count;
+        
+        if (progress && r->remaining) {
+            progress (total - r->remaining, total, context);
+        }
     
     }
     
@@ -317,7 +321,7 @@ done:
 
 }
 
-int pkg_install_package (const char *package, const char *directory) {
+int pkg_install_package_with_progress (const char *package, const char *directory, pkg_progress_callback progress, void *context) {
 
     struct pkg_header h;
     struct pkg_reader r;
@@ -394,7 +398,7 @@ int pkg_install_package (const char *package, const char *directory) {
     
     for (i = 0; i < h.file_count; i++) {
     
-        if (install_file (&r, &files[i], directory, i == h.file_count - 1)) {
+        if (install_file (&r, &files[i], directory, i == h.file_count - 1, h.unpacked_payload_size, progress, context)) {
         
             report_at (program_name, 0, REPORT_ERROR, "failed to install '%s'", files[i].dest);
             goto done;
@@ -416,6 +420,15 @@ done:
     free (files);
     
     fclose (fp);
+    
+    if (!ret && progress) {
+        progress (h.unpacked_payload_size, h.unpacked_payload_size, context);
+    }
+    
     return ret;
 
+}
+
+int pkg_install_package (const char *package, const char *directory) {
+    return pkg_install_package_with_progress (package, directory, 0, 0);
 }

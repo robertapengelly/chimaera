@@ -226,6 +226,8 @@ int zaslon_draw_image (uint32_t x, uint32_t y, uint32_t width, uint32_t height, 
 
 int zaslon_create_fixed_window_aligned (uint32_t x, uint32_t y, uint32_t width, uint32_t height, uint32_t background, uint32_t foreground, const char *text, uint32_t alignment);
 int zaslon_create_window_aligned (uint32_t x, uint32_t y, uint32_t width, uint32_t height, uint32_t background, uint32_t foreground, const char *text, uint32_t alignment);
+
 int zaslon_draw_text_aligned (uint32_t x, uint32_t y, uint32_t width, uint32_t height, uint32_t foreground, uint32_t background, const char *text, uint32_t alignment);
+int zaslon_fit_text (uint32_t x, uint32_t y, uint32_t width, uint32_t height, const char *text, uint32_t alignment, size_t *length);
 
 #endif      /* _ZASLON_H */

@@ -220,7 +220,7 @@ ifeq ($(ARCH),AMD64)
 	echo "version = 1.0" >> amd64/extras/printenv.txt
 	echo "arch = i386" >> amd64/extras/printenv.txt
 	echo "description = Display environment variables" >> amd64/extras/printenv.txt
-	echo "file apps/printenv/printenv base/usr/bin/printenv" >> amd64/extras/printenv.txt
+	echo "file apps/printenv/printenv /usr/bin/printenv" >> amd64/extras/printenv.txt
 
 	utils/dosfstools/mkdosfs --sectors 2880 -F 12 amd64/extras.img
 
@@ -314,7 +314,7 @@ else
 	echo "version = 1.0" >> i386/extras/printenv.txt
 	echo "arch = i386" >> i386/extras/printenv.txt
 	echo "description = Display environment variables" >> i386/extras/printenv.txt
-	echo "file apps/printenv/printenv base/usr/bin/printenv" >> i386/extras/printenv.txt
+	echo "file apps/printenv/printenv /usr/bin/printenv" >> i386/extras/printenv.txt
 
 	utils/dosfstools/mkdosfs --sectors 2880 -F 12 i386/extras.img
 

@@ -1694,10 +1694,6 @@ static int get_window_size (const display_info_t *info, struct zaslon_client *cl
 
     uint32_t x, y, width, height;
     
-    if (!find_window (client, data)) {
-        return 1;
-    }
-    
     if (window_geometry (client, data, &x, &y, &width, &height)) {
         return 1;
     }

@@ -95,4 +95,9 @@ int pkg_read_header (FILE *fp, struct pkg_header *h);
 int pkg_reader_read (struct pkg_reader *r, unsigned char *out, size_t size);
 int pkg_reader_finish (struct pkg_reader *r);
 
+typedef void (*pkg_progress_callback) (uint64_t completed, uint64_t total, void *context);
+
+int pkg_install_package (const char *package, const char *directory);
+int pkg_install_package_with_progress (const char *package, const char *directory, pkg_progress_callback progress, void *context);
+
 #endif      /* _PKG_H */

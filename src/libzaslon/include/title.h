@@ -177,7 +177,7 @@ static size_t zaslon_title_sequence (const char *text, struct zaslon_title_style
 
 }
 
-static int zaslon_render_title (uint32_t x, uint32_t y, uint32_t width, uint32_t height, uint32_t foreground, uint32_t background, const char *text, int fixed, int present, uint32_t alignment) {
+static int zaslon_render_title_internal (uint32_t x, uint32_t y, uint32_t width, uint32_t height, uint32_t foreground, uint32_t background, const char *text, int fixed, int present, uint32_t alignment, size_t *length) {
 
     uint32_t pixels_wide, pixels_high, display_type;
     uint32_t glyph_height, glyph_width, spacing, advance;
@@ -205,6 +205,10 @@ static int zaslon_render_title (uint32_t x, uint32_t y, uint32_t width, uint32_t
         return -1;
     }
     
+    if (length) {
+        *length = 0;
+    }
+    
     if (!text || !*text) {
         return 0;
     }
@@ -220,7 +224,7 @@ static int zaslon_render_title (uint32_t x, uint32_t y, uint32_t width, uint32_t
     glyph_height = pixels_high / 2;
     
     if (!glyph_height) {
-        return 0;
+        return length ? -1 : 0;
     }
     
     spacing = (glyph_height + 6) / 7;
@@ -300,6 +304,20 @@ static int zaslon_render_title (uint32_t x, uint32_t y, uint32_t width, uint32_t
             advance = character_width + spacing;
         }
         
+        if (length) {
+        
+            if (advance > pixels_wide - offset) {
+            
+                scan--;
+                break;
+            
+            }
+            
+            offset += advance;
+            continue;
+        
+        }
+        
         count = pixels_wide - offset;
         
         if (count > advance) {
@@ -342,6 +360,13 @@ static int zaslon_render_title (uint32_t x, uint32_t y, uint32_t width, uint32_t
         }
         
         offset += count;
+    
+    }
+    
+    if (length) {
+    
+        *length = scan - text;
+        return 0;
     
     }
     
@@ -488,6 +513,10 @@ static int zaslon_render_title (uint32_t x, uint32_t y, uint32_t width, uint32_t
     
     return 0;
 
+}
+
+static int zaslon_render_title (uint32_t x, uint32_t y, uint32_t width, uint32_t height, uint32_t foreground, uint32_t background, const char *text, int fixed, int present, uint32_t alignment) {
+    return zaslon_render_title_internal (x, y, width, height, foreground, background, text, fixed, present, alignment, 0);
 }
 
 #endif      /* _ZASLON_TITLE_H */
