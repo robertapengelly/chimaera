@@ -7,6 +7,7 @@
 #include    <corazon/acpi.h>
 #include    <corazon/console.h>
 #include    <corazon/regs.h>
+#include    <corazon/timer.h>
 
 #include    <stdint.h>
 
@@ -122,6 +123,8 @@ static const key_t scancode_to_key_e0[] = {
     0,          0,          0,          0,          0,          0,           0,            0,
 
 };
+
+static volatile int key_received = 0;
 
 static int pressed_keys[__KEY_LAST] = { 0 };
 static uint8_t led = 0;
@@ -331,6 +334,18 @@ static char key_to_ascii (key_t key) {
     
     }
     
+    if (key == KEY_F3) {
+    
+        const char *p = "\x1BOR";
+        
+        while (*p) {
+            console_input_char (*p++);
+        }
+        
+        return 0;
+    
+    }
+    
     if (pressed_keys[KEY_RCTRL] || pressed_keys[KEY_LCTRL]) {
     
         if (key >= KEY_A && key <= KEY_Z) {
@@ -356,6 +371,10 @@ static void key_pressed (key_t key, int make) {
     
     if (key == __KEY_INVALID) {
         return;
+    }
+    
+    if (make && !pressed_keys[key]) {
+        key_received = 1;
     }
     
     pressed_keys[key] = make;
@@ -558,6 +577,46 @@ static int kbd_handler (struct regs *r) {
     
     return 0;
 
+}
+
+void kbd_wait_key (void) {
+
+    key_received = 0;
+    
+    while (!key_received) {
+        delay (1);
+    }
+    
+}
+
+void kbd_reset_system (void) {
+
+    size_t i;
+    
+    for (i = 0; i < 1000; i++) {
+    
+        __asm__ __volatile__ ("cli");
+        
+        if (!(inportb (0x64) & 2)) {
+        
+            __asm__ __volatile__ (
+                "outb %0, %1"
+                :
+                : "a" ((uint8_t) 0xFE), "Nd" ((uint16_t) 0x64)
+            );
+            
+            __asm__ __volatile__ ("sti");
+            delay (1000);
+            
+            return;
+        
+        }
+        
+        __asm__ __volatile__ ("sti");
+        delay (1);
+    
+    }
+    
 }
 
 void kbd_install (void) {

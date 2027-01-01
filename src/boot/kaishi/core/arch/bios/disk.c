@@ -241,6 +241,8 @@ static int disk_read (void *data, void *buf, uint64_t sector, size_t count) {
     struct dap dap = { 0 };
     int i;
     
+    uint64_t cylinder;
+    
     if (!(node = (struct fs_node *) data)) {
         return -1;
     }
@@ -287,9 +289,20 @@ static int disk_read (void *data, void *buf, uint64_t sector, size_t count) {
                 r.b.dl = disk->drive_no;
                 r.w.ax = 0x0201;
                 
+                if (!disk->sectors_per_track || !disk->heads_per_cylinder) {
+                    return -1;
+                }
+                
+                cylinder = (sector / disk->sectors_per_track) / disk->heads_per_cylinder;
+                
+                if (cylinder > 1023 || (disk->no_cylinders && cylinder >= disk->no_cylinders)) {
+                    return -1;
+                }
+                
                 r.b.dh = (sector / disk->sectors_per_track) % disk->heads_per_cylinder;
-                r.b.ch = (sector / disk->sectors_per_track) / disk->heads_per_cylinder;
-                r.b.cl = (sector % disk->sectors_per_track) + 1;
+                
+                r.b.ch = cylinder & 0xff;
+                r.b.cl = ((sector % disk->sectors_per_track) + 1) | ((cylinder >> 2) & 0xc0);
                 
                 int386 (0x13, &r, &r);
                 
@@ -327,9 +340,6 @@ static int looks_like_mbr (void *data, void *scratch) {
 
     uint8_t *p = (uint8_t *) scratch;
     
-    uint16_t cyl, sec, head;
-    uint8_t ch, cl;
-    
     uint64_t start, end;
     int i;
     
@@ -355,59 +365,6 @@ static int looks_like_mbr (void *data, void *scratch) {
         
         if (start == 0 || end == 0) {
             continue;
-        }
-        
-        /* For non-edd disks we'll fallback to CHS. */
-        if (!disk->edd_available) {
-        
-            /* The start head is at offset 1. */
-            head = p[1];
-            
-            /* Get the cylinder | sector. */
-            ch = p[3];
-            cl = p[2];
-            
-            /* The cylinder is 15 - 6. */
-            cyl = (((uint16_t) (cl & 0xC0) << 2) | ch);
-            
-            /* The sector is 5 - 0. */
-            sec = cl & 0x3F;
-            
-            /**
-             * int 13h/ah=0x08 seems to have the cylinders 1 less than the
-             * actual count so adjust for that.
-             */
-            if (cyl > 0) {
-                cyl--;
-            }
-            
-            /* LBA = (C * HPC + H) * SPT + (S - 1). */
-            start = ((cyl * disk->heads_per_cylinder) + head) * disk->sectors_per_track + (sec - 1);
-            
-            /* The end head is at offset 5. */
-            head = p[5];
-            
-            /* Get the cylinder | sector. */
-            ch = p[7];
-            cl = p[6];
-            
-            /* The cylinder is 15 - 6. */
-            cyl = (((uint16_t) (cl & 0xC0) << 2) | ch);
-            
-            /* The sector is 5 - 0. */
-            sec = cl & 0x3F;
-            
-            /**
-             * int 13h/ah=0x08 seems to have the cylinders 1 less than the
-             * actual count so adjust for that.
-             */
-            if (cyl > 0) {
-                cyl--;
-            }
-            
-            /* LBA = (C * HPC + H) * SPT + (S - 1). */
-            end = ((cyl * disk->heads_per_cylinder) + head) * disk->sectors_per_track; + (sec - 1);
-        
         }
         
         if (start > disk->total_sectors || start + end > disk->total_sectors) {
@@ -736,6 +693,7 @@ static void init_disk (int drive_no, int edd) {
 
 void disk_create_index (void) {
 
+    int edd = (boot_drive >> 8) & 1;
     int i, j;
     
     struct disk *disk;
@@ -743,6 +701,8 @@ void disk_create_index (void) {
     
     struct fs_node *node = 0;
     char *name = 0;
+    
+    boot_drive &= 0xff;
     
     for (i = cmos_read (0x10), j = 0; i & 0xF0; i <<= 4, j++) {
     
@@ -772,6 +732,13 @@ void disk_create_index (void) {
     
     for (i = 0x80; i < 0xE0; i++) {
     
+        if (i == boot_drive && !edd) {
+        
+            init_disk (i, 0);
+            continue;
+        
+        }
+        
         memset (&r, 0, sizeof (r));
         
         r.w.ax = 0x4100;

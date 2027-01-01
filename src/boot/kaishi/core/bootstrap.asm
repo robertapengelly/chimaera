@@ -128,6 +128,8 @@ _start:
     push    bx
     push    cx
     push    dx
+    push    si
+    push    es
     pushf
     
     ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
@@ -151,8 +153,12 @@ _start:
     ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
     mov     ah,     HEX (41)
     mov     bx,     HEX (55AA)
+    
+    push    ds
     stc
+    
     int     HEX (13)
+    pop     ds
     
     ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
     ;; If the carry flag is set then disk extensions a unavailable.
@@ -160,21 +166,46 @@ _start:
     jc      _no_edd
     
     ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
-    ;; Bit 1 in the cx register should be set if disk extensions
+    ;; Bit 0 in the cx register should be set if disk extensions
     ;; are present.
     ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
-    shr     cx
+    test    cl,     1
+    jz      _no_edd
     
     ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
-    ;; Test for carry (from shr) too.
+    ;; If bx is not 0xAA55 then we don't have disk extensions.
     ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
-    sbb     bx,     HEX (AA55) - 1
+    cmp     bx,     HEX (AA55)
+    jne     _no_edd
+    
+    ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
+    ;; Perform a test read and check the result.
+    ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
+    push    ss
+    pop     es
+    
+    xor     bx,     bx
+    mov     es:[HEX (01FE)],    bx
+    
+    mov     ax,     [HEX (1C)]
+    mov     dx,     [HEX (1E)]
+    
+    call    _read_lba
+    jc      _no_edd
+    
+    cmp     word ptr ss:[HEX (01FE)],   HEX (AA55)
+    jne     _no_edd
+    
+    cmp     ax,     ss:[HEX (1C)]
+    jne     _no_edd
+    
+    cmp     dx,     ss:[HEX (1E)]
     jne     _no_edd
     
     ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
     ;; Indicate that we have disk extensions.
     ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
-    mov     word ptr [_edd_available],      1
+    inc     word ptr [_edd_available]
 
 _no_edd:
     
@@ -182,6 +213,8 @@ _no_edd:
     ;; Restore the ax, bx, cx and dx registers.
     ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
     popf
+    pop     es
+    pop     si
     pop     dx
     pop     cx
     pop     bx
@@ -228,20 +261,16 @@ _no_edd:
     ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
     ;; Get the number of sectors per FAT.
     ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
-    mov     ax,     [HEX (24)]
-    stosw
-    
-    mov     ax,     [HEX (26)]
-    stosw
+    movsw
+    movsw
     
     ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
     ;; Get the root cluster.
     ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
-    mov     ax,     [HEX (2C)]
-    stosw
+    add     si,     4
     
-    mov     ax,     [HEX (2E)]
-    stosw
+    movsw
+    movsw
     
     ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
     ;; Preserve registers.
@@ -767,40 +796,8 @@ _nextcluster_fat12.secoff:
     
     push    dx
     xchg    si,     ax
-
-_nextcluster_fat12.read_fat:
-
-    push    es
-    push    bx
     
-    mov     bx,     ss
-    mov     es,     bx
-    xor     bx,     bx
-    
-    mov     ax,     [_fat_start]
-    mov     dx,     [_fat_start + 2]
-    
-    add     ax,     si
-    adc     dx,     0
-    
-    cmp     ax,     [_fat_sector]
-    jne     _nextcluster_fat12.read
-    
-    cmp     dx,     [_fat_sector + 2]
-    je      _nextcluster_fat12.cn_exit
-
-_nextcluster_fat12.read:
-
-    mov     [_fat_sector],      ax
-    mov     [_fat_sector + 2],      dx
-    
-    mov     cx,     2
-    call    _read_sectors
-
-_nextcluster_fat12.cn_exit:
-
-    pop     bx
-    pop     es
+    call    _read_fat_pair
 
 _nextcluster_fat12.get_clust:
 
@@ -859,39 +856,7 @@ _nextcluster_fat16.secoff:
     push    dx
     xchg    si,     ax
 
-_nextcluster_fat16.read_fat:
-
-    push    es
-    push    bx
-    
-    mov     bx,     ss
-    mov     es,     bx
-    xor     bx,     bx
-    
-    mov     ax,     [_fat_start]
-    mov     dx,     [_fat_start + 2]
-    
-    add     ax,     si
-    adc     dx,     0
-    
-    cmp     ax,     [_fat_sector]
-    jne     _nextcluster_fat16.read
-    
-    cmp     dx,     [_fat_sector + 2]
-    je      _nextcluster_fat16.cn_exit
-
-_nextcluster_fat16.read:
-
-    mov     [_fat_sector],      ax
-    mov     [_fat_sector + 2],      dx
-    
-    mov     cx,     2
-    call    _read_sectors
-
-_nextcluster_fat16.cn_exit:
-
-    pop     bx
-    pop     es
+    call    _read_fat_pair
 
 _nextcluster_fat16.get_clust:
 
@@ -923,6 +888,45 @@ _nextcluster_fat16.done:
     pop     si
     pop     cx
     retn
+
+;******************************************************************************
+; @function        _read_fat_pair
+;******************************************************************************
+_read_fat_pair:
+
+    push    es
+    push    bx
+    
+    mov     bx,     ss
+    mov     es,     bx
+    xor     bx,     bx
+    
+    mov     ax,     [_fat_start]
+    mov     dx,     [_fat_start + 2]
+    
+    add     ax,     si
+    adc     dx,     0
+    
+    cmp     ax,     [_fat_sector]
+    jne     _read_fat_pair.read
+    
+    cmp     dx,     [_fat_sector + 2]
+    je      _read_fat_pair.done
+
+_read_fat_pair.read:
+
+    mov     [_fat_sector],      ax
+    mov     [_fat_sector + 2],      dx
+    
+    mov     cx,     2
+    call    _read_sectors
+
+_read_fat_pair.done:
+
+    pop     bx
+    pop     es
+
+    ret
 
 ;******************************************************************************
 ; @function        _nextcluster_fat32
@@ -1033,79 +1037,7 @@ _read_sectors.retry:
 
 _read_sectors.lba:
 
-    ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
-    ;; We'll create the LBA read on the stack.  8086 doesn't allow pushing
-    ;; values directly so we'll use si.
-    ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
-    xor     si,     si
-    push    si
-    push    si
-    
-    push    dx
-    push    ax
-    push    es
-    push    bx
-    
-    mov     si,     1
-    push    si
-    
-    mov     si,     16
-    push    si
-    
-    ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
-    ;; The dl register needs to be set to the drive number before we alter
-    ;; the data segment.
-    ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
-    mov     dl,     [_drive_no]
-    
-    ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
-    ;; We need to set si to sp as the LBA read requires ds:si.
-    ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
-    mov     si,     sp
-    
-    ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
-    ;; Preserve the data segment.
-    ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
-    push    ds
-    
-    ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
-    ;; Preserve the ax and dx registers.
-    ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
-    push    ax
-    push    dx
-    
-    ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
-    ;; Initialize the data segment to the stack segment.
-    ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
-    push    ss
-    pop     ds
-    
-    ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
-    ;; Read the sector into memory.
-    ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
-    mov     ah,     HEX (42)
-    stc
-    int     HEX (13)
-    
-    ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
-    ;; Restore the ax and dx registers.
-    ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
-    pop     dx
-    pop     ax
-    
-    ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
-    ;; Restore the data segment.
-    ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
-    pop     ds
-    
-    ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
-    ;; Cleanup the stack.
-    ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
-    add     sp,     16
-    
-    ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
-    ;; If there was no carry the we successfully read the sector.
-    ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
+    call    _read_lba
     jnc     _read_sectors.success
 
 _read_sectors.chs:
@@ -1208,6 +1140,92 @@ _read_sectors.done:
     ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
     ;; Return to caller.
     ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
+    ret
+
+_read_lba:
+
+    ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
+    ;; We'll create the LBA read on the stack.  8086 doesn't allow pushing
+    ;; values directly so we'll use si.
+    ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
+    push    di
+    
+    mov     di,     sp
+    and     sp,     -4
+    
+    xor     si,     si
+    
+    push    si
+    push    si
+    
+    push    dx
+    push    ax
+    push    es
+    push    bx
+    
+    inc     si
+    push    si
+    
+    mov     si,     16
+    push    si
+    
+    ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
+    ;; We need to set si to sp as the LBA read requires ds:si.
+    ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
+    mov     si,     sp
+    
+    ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
+    ;; Preserve the data segment.
+    ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
+    push    ds
+    
+    ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
+    ;; Preserve the ax and dx registers.
+    ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
+    push    ax
+    push    dx
+    push    bx
+    push    es
+    push    di
+    
+    ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
+    ;; The dl register needs to be set to the drive number before we alter
+    ;; the data segment.
+    ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
+    mov     dl,     [_drive_no]
+    
+    ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
+    ;; Initialize the data segment to the stack segment.
+    ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
+    push    ss
+    pop     ds
+    
+    ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
+    ;; Read the sector into memory.
+    ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
+    mov     ah,     HEX (42)
+    stc
+    int     HEX (13)
+    
+    ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
+    ;; Restore the ax and dx registers.
+    ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
+    pop     di
+    pop     es
+    pop     bx
+    pop     dx
+    pop     ax
+    
+    ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
+    ;; Restore the data segment.
+    ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
+    pop     ds
+    
+    ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
+    ;; Cleanup the stack.
+    ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
+    mov     sp,     di
+    pop     di
     ret
 
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;

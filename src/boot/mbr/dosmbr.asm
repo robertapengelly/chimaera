@@ -219,8 +219,19 @@ read_boot_sector:
     ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
     mov     ah,     HEX (41)
     mov     bx,     HEX (55AA)
+    
+    push    dx
+    push    di
+    push    ds
+    push    es
+    
     stc
     int     HEX (13)
+    
+    pop     es
+    pop     ds
+    pop     di
+    pop     dx
     
     ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
     ;; If the carry flag is set then disk extensions a unavailable.
@@ -250,21 +261,100 @@ read_boot_sector.lba_bios:
     mov     ax,     HEX (4200)
     mov     si,     offset read_boot_sector.bios_lba_address_packet
     
-    stc
-    int     HEX (13)
+    call    read_boot_sector.read_sector
+    jc      read_boot_sector.standard_bios
+    
+    cmp     word ptr es:[HEX (7DFE)],   HEX (AA55)
+    jne     read_boot_sector.standard_bios
+    
     ret
 
 read_boot_sector.standard_bios:
 
+    push    dx
+    push    di
+    push    ds
+    push    es
+    
+    mov     ah,     HEX (08)
+    stc
+    int     HEX (13)
+    
+    pop     es
+    pop     ds
+    pop     di
+    
+    jc      read_boot_sector.geometry_error
+    
+    mov     si,     cx
+    and     si,     HEX (003F)
+    jz      read_boot_sector.geometry_error
+    
+    xor     ax,     ax
+    mov     al,     dh
+    inc     ax
+    mul     si
+    mov     bx,     ax
+    
+    mov     ax,     [di + 8]
+    mov     dx,     [di + 10]
+    
+    cmp     dx,     bx
+    jae     read_boot_sector.geometry_error
+    
+    div     bx
+    
+    cmp     ax,     1023
+    ja      read_boot_sector.geometry_error
+    
+    mov     cx,     ax
+    mov     ax,     dx
+    
+    xor     dx,     dx
+    div     si
+    
+    mov     dh,     al
+    mov     al,     ch
+    
+    ror     al,     1
+    ror     al,     1
+    
+    mov     ch,     cl
+    mov     cl,     dl
+    
+    inc     cl
+    or      cl,     al
+    
+    pop     ax
+    mov     dl,     al
+    
     mov     ax,     HEX (0201)
     mov     bx,     HEX (7C00)
-    mov     cx,     [di + 2]
-    mov     dh,     [di + 1]
+
+read_boot_sector.read_sector:
+
+    push    dx
+    push    di
+    push    ds
+    push    es
     
     stc
     int     HEX (13)
+    
+    pop     es
+    pop     ds
+    pop     di
+    pop     dx
+    
     ret
 
+read_boot_sector.geometry_error:
+
+    pop     dx
+    stc
+    ret
+
+ALIGN       4
 read_boot_sector.bios_lba_address_packet:
 
     db      HEX (10)
