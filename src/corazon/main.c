@@ -68,6 +68,7 @@ extern void mouse_install (void);
 extern void procfs_install (void);
 extern void tmpfs_install (void);
 
+extern void vbox_install (void);
 extern int kopen (const char *__file, int __oflag);
 
 static uintptr_t save_interrupts (void) {
@@ -405,6 +406,9 @@ void kmain (struct boot_info *info) {
     
     /* Initilaize the mouse. */
     mouse_install ();
+    
+    /* Try setting up VirtualBox mouse. */
+    vbox_install ();
     
     /* Enable interrupts. */
     __asm__ __volatile__ ("sti");

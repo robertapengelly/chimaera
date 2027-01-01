@@ -33,6 +33,9 @@ static volatile uint8_t mouse_pending = 0;
 static uint8_t mouse_packet[3];
 static size_t mouse_packet_index = 0;
 
+extern int vbox_do_mouse (uint16_t *x, uint16_t *y);
+extern void console_mouse_move_absolute (uint32_t x, uint32_t y);
+
 static uint8_t inportb (uint16_t port) {
 
     uint8_t ret;
@@ -121,7 +124,10 @@ static int mouse_handler (struct regs *r) {
     uint8_t data, status;
     size_t i;
     
-    uint32_t buttons, pressed;
+    uint32_t buttons, pressed, width, height;
+    uint32_t pixel_x, pixel_y;
+    
+    uint16_t absolute_x, absolute_y;
     int32_t x, y;
     
     (void) r;
@@ -217,11 +223,32 @@ static int mouse_handler (struct regs *r) {
             y = 0;
         }
         
-        mouse_x = (int32_t) ((uint32_t) mouse_x + (uint32_t) x);
-        mouse_y = (int32_t) ((uint32_t) mouse_y - (uint32_t) y);
+        if (vbox_do_mouse (&absolute_x, &absolute_y) == 1) {
         
-        if (x || y) {
-            console_mouse_move (x, -y);
+            width = console_get_pixel_width ();
+            height = console_get_pixel_height ();
+            
+            if (width && height) {
+            
+                pixel_x = ((uint64_t) absolute_x * (width - 1)) / 0xFFFFU;
+                pixel_y = ((uint64_t) absolute_y * (height - 1)) / 0xFFFFU;
+                
+                mouse_x = (int32_t) pixel_x;
+                mouse_y = (int32_t) pixel_y;
+                
+                console_mouse_move_absolute (pixel_x, pixel_y);
+            
+            }
+        
+        } else {
+        
+            mouse_x = (int32_t) ((uint32_t) mouse_x + (uint32_t) x);
+            mouse_y = (int32_t) ((uint32_t) mouse_y - (uint32_t) y);
+            
+            if (x || y) {
+                console_mouse_move (x, -y);
+            }
+        
         }
         
         if (pressed) {

@@ -131,7 +131,7 @@ static void console_hide_cursor (console_t *console) {
 
 static void console_mouse_cross (console_t *console, uint32_t old_x, uint32_t old_y, uint32_t x, uint32_t y);
 
-void console_mouse_move (int32_t x, int32_t y) {
+static void console_mouse_update (int64_t x, int64_t y, int absolute) {
 
     uintptr_t flags = console_save_interrupts ();
     struct display_cursor_state *cursor;
@@ -146,8 +146,8 @@ void console_mouse_move (int32_t x, int32_t y) {
         
         if (width && height) {
         
-            next_x = (int64_t) cursor->shape.x + x;
-            next_y = (int64_t) cursor->shape.y + y;
+            next_x = absolute ? x : (int64_t) cursor->shape.x + x;
+            next_y = absolute ? y : (int64_t) cursor->shape.y + y;
             
             if (next_x < 0) {
                 next_x = 0;
@@ -179,6 +179,14 @@ void console_mouse_move (int32_t x, int32_t y) {
     
     console_restore_interrupts (flags);
 
+}
+
+void console_mouse_move (int32_t x, int32_t y) {
+    console_mouse_update (x, y, 0);
+}
+
+void console_mouse_move_absolute (uint32_t x, uint32_t y) {
+    console_mouse_update (x, y, 1);
 }
 
 static void console_show_cursor (console_t *console) {
