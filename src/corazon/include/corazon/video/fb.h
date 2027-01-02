@@ -24,5 +24,6 @@ __attribute__ ((packed)) typedef struct framebuffer_info {
 } framebuffer_info_t;
 
 int framebuffer_initialize (console_t *console, int need_buffer, framebuffer_info_t *info);
+int framebuffer_set_resolution (console_t *console, framebuffer_info_t *info, uint32_t width, uint32_t height);
 
 #endif      /* _FRAMEBUFFER_H */

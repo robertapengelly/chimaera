@@ -135,12 +135,19 @@ static int vbox_scan_pci (uint32_t device, uint16_t v, uint16_t d, void *extra) 
 }
 
 #define     VMM_ReportGuestInfo                             50
+#define     VMM_GetDisplayChangeRequest                     51
+#define     VMM_ReportGuestCapabilities                     55
 
 #define     VMM_GetMouseState                               1
 #define     VMM_SetMouseState                               2
 
 #define     VBOX_REQUEST_HEADER_VERSION                     0x10001
 #define     VMMDEV_VERSION                                  0x00010003
+
+#define     VMMCAP_Graphics                                 (1U << 2)
+#define     VMM_Event_DisplayChange                         (1U << 2)
+
+#define     VBOX_DISPLAY_PACKET_OFFSET                      0x40
 
 struct vbox_header {
 
@@ -164,6 +171,24 @@ struct vbox_guest_info {
 
 };
 
+struct vbox_guest_caps {
+
+    struct vbox_header header;
+    uint32_t caps;
+
+};
+
+struct vbox_display_change {
+
+    struct vbox_header header;
+    
+    uint32_t xres;
+    uint32_t yres;
+    uint32_t bpp;
+    uint32_t eventack;
+
+};
+
 struct vbox_mouse {
 
     struct vbox_header header;
@@ -179,6 +204,11 @@ static uint32_t vbox_phys;
 
 static uint32_t vbox_device = 0;
 static uint32_t vbox_port = 0x0;
+
+static volatile struct vbox_display_change *vbox_disp;
+
+static uint32_t vbox_last_width, vbox_last_height;
+static int vbox_graphics = 0;
 
 #define     VBOX_MOUSE_HOST_ABSOLUTE                        (1 << 1)
 #define     VBOX_MOUSE_ON                                   (1 << 0)
@@ -231,6 +261,7 @@ void vbox_install (void) {
     outportl (vbox_port, vbox_phys);
     if (packet->header.rc < 0) return;
     
+    vbox_disp = (volatile struct vbox_display_change *) ((uintptr_t) packet + VBOX_DISPLAY_PACKET_OFFSET);
     mouse = (volatile struct vbox_mouse *) packet;
     
     mouse->header.size = sizeof(struct vbox_mouse);
@@ -284,5 +315,75 @@ int vbox_do_mouse (uint16_t * x, uint16_t * y) {
     *y = vbox_mg->y;
     
     return 1;
+
+}
+
+int vbox_do_modeset (uint32_t *width, uint32_t *height) {
+
+    volatile struct vbox_guest_caps *caps;
+    uint32_t phys = vbox_phys + VBOX_DISPLAY_PACKET_OFFSET;
+    
+    if (!vbox_disp) {
+        return -ENODEV;
+    }
+    
+    if (!width || !height) {
+        return -EINVAL;
+    }
+    
+    if (!vbox_graphics) {
+    
+        caps = (volatile struct vbox_guest_caps *) vbox_disp;
+        
+        caps->header.size = sizeof (struct vbox_guest_caps);
+        caps->header.version = VBOX_REQUEST_HEADER_VERSION;
+        caps->header.requestType = VMM_ReportGuestCapabilities;
+        caps->header.rc = -1;
+        caps->header.reserved1 = 0;
+        caps->header.reserved2 = 0;
+        caps->caps = VMMCAP_Graphics;
+        
+        outportl (vbox_port, phys);
+        
+        if (caps->header.rc < 0) {
+            return -EIO;
+        }
+        
+        vbox_graphics = 1;
+    
+    }
+    
+    vbox_disp->header.size = sizeof (struct vbox_display_change);
+    vbox_disp->header.version = VBOX_REQUEST_HEADER_VERSION;
+    vbox_disp->header.requestType = VMM_GetDisplayChangeRequest;
+    vbox_disp->header.rc = -1;
+    vbox_disp->header.reserved1 = 0;
+    vbox_disp->header.reserved2 = 0;
+    vbox_disp->xres = 0;
+    vbox_disp->yres = 0;
+    vbox_disp->bpp = 0;
+    vbox_disp->eventack = VMM_Event_DisplayChange;
+    
+    outportl (vbox_port, phys);
+    
+    if (vbox_disp->header.rc < 0) {
+        return -EIO;
+    }
+    
+    if (vbox_disp->xres == vbox_last_width && vbox_disp->yres == vbox_last_height) {
+        return -EAGAIN;
+    }
+    
+    vbox_last_width = vbox_disp->xres;
+    vbox_last_height = vbox_disp->yres;
+    
+    if (!vbox_last_width && !vbox_last_height) {
+        return -EAGAIN;
+    }
+    
+    *width = vbox_last_width;
+    *height = vbox_last_height;
+    
+    return 0;
 
 }

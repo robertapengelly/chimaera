@@ -146,6 +146,8 @@ void console_puts (const char *str);
 uint32_t console_get_width (void);
 uint32_t console_get_height (void);
 
+int console_set_resolution (uint32_t width, uint32_t height);
+
 uint32_t console_get_pixel_height (void);
 uint32_t console_get_pixel_width (void);
 

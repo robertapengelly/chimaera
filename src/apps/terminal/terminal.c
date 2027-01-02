@@ -481,15 +481,70 @@ static void grid_character (struct terminal_grid *grid, unsigned char ch) {
 
 }
 
-static int terminal_initialize_grid (struct terminal_grid *grid, size_t column_count, size_t row_count, uint32_t pixel_width, uint32_t pixel_height, uint32_t cell_width, uint32_t glyph_width, uint32_t glyph_height) {
+static int terminal_geometry (struct terminal_grid *grid) {
 
-    size_t count, i;
+    uint32_t cell_height, glyph_width, glyph_height, spacing, cell_width;
+    uint32_t pixel_width, pixel_height, display_type;
     
-    if (!column_count || !row_count || row_count > SIZE_MAX / column_count / sizeof (*grid->cells)) {
+    ttf_font_t *face;
+    
+    if (zaslon_get_window_size (0, 0, 100, 95, &pixel_width, &pixel_height, &display_type)) {
         return 1;
     }
     
-    count = (size_t) column_count * row_count;
+    cell_height = (pixel_height * 5) / 100;
+    
+    if (!cell_height) {
+        return 1;
+    }
+    
+    grid->rows = pixel_height / cell_height;
+    glyph_height = cell_height / 2;
+    
+    if (!glyph_height) {
+        glyph_height = 1;
+    }
+    
+    spacing = (glyph_height + 6) / 7;
+    glyph_width = (uint32_t) (((uint64_t) glyph_height * 5 + 6) / 7);
+    
+    face = ttf_font_get ("/usr/share/fonts/truetype/CourierPrime.ttf");
+    ttf_font_loaded = 0;
+    
+    if (face && ttf_font_is_monospaced (face) && glyph_height >= 8 && glyph_height <= 64 &&
+        !ttf_font_load (face, glyph_height, glyph_height)) {
+        glyph_width = (uint32_t) (((uint64_t) glyph_height * ttf_font_width + ttf_font_height - 1) / ttf_font_height);
+    }
+    
+    cell_width = glyph_width + spacing;
+    grid->columns = pixel_width / cell_width;
+    
+    if (!grid->columns || grid->rows > (size_t) ((unsigned short) -1) || grid->columns > (size_t) ((unsigned short) -1) ||
+        pixel_width > (uint32_t) ((unsigned short) -1) || pixel_height > (uint32_t) ((unsigned short) -1)) {
+        return 1;
+    }
+    
+    grid->pixel_width = pixel_width;
+    grid->pixel_height = pixel_height;
+    
+    grid->cell_width = cell_width;
+    
+    grid->glyph_width = glyph_width;
+    grid->glyph_height = glyph_height;
+    
+    return 0;
+
+}
+
+static int terminal_initialize_grid (struct terminal_grid *grid) {
+
+    size_t count, i;
+    
+    if (!grid->columns || !grid->rows || grid->rows > SIZE_MAX / grid->columns / sizeof (*grid->cells)) {
+        return 1;
+    }
+    
+    count = (size_t) grid->columns * grid->rows;
     
     if (!(grid->cells = malloc (count * sizeof (*grid->cells)))) {
         return 1;
@@ -504,13 +559,6 @@ static int terminal_initialize_grid (struct terminal_grid *grid, size_t column_c
     
     }
     
-    grid->columns = column_count;
-    grid->rows = row_count;
-    grid->pixel_width = pixel_width;
-    grid->pixel_height = pixel_height;
-    grid->cell_width = cell_width;
-    grid->glyph_width = glyph_width;
-    grid->glyph_height = glyph_height;
     grid->cursor_visible = 1;
     
     grid->style.foreground = grid->style.default_foreground = 0xAAAAAA;
@@ -674,7 +722,7 @@ static int terminal_draw_cell (struct terminal_grid *grid, uint32_t row, uint32_
 
 }
 
-static int terminal_render (struct terminal_grid *grid) {
+static int terminal_render (struct terminal_grid *grid, int present) {
 
     struct terminal_cell current, *rendered;
     
@@ -712,7 +760,100 @@ static int terminal_render (struct terminal_grid *grid) {
     
     }
     
-    return changed ? zaslon_show_windows () : 0;
+    return (changed || present) ? zaslon_show_windows () : 0;
+
+}
+
+static void terminal_copy_cells (const struct terminal_grid *grid, const struct terminal_grid *replacement, const struct terminal_cell *source, struct terminal_cell *destination, const struct terminal_style *style, uint32_t *x, uint32_t *y) {
+
+    struct terminal_cell blank;
+    
+    uint32_t row, first, width, height;
+    size_t i, count;
+    
+    blank.character = ' ';
+    blank.underline = 0;
+    
+    blank.foreground = style->reverse ? style->background : style->foreground;
+    blank.background = style->reverse ? style->foreground : style->background;
+    
+    count = (size_t) replacement->columns * replacement->rows;
+    
+    for (i = 0; i < count; i++) {
+        destination[i] = blank;
+    }
+    
+    first = *y >= replacement->rows ? *y - replacement->rows + 1 : 0;
+    
+    width = replacement->columns < grid->columns ? replacement->columns : grid->columns;
+    height = grid->rows - first;
+    
+    if (height > replacement->rows) {
+        height = replacement->rows;
+    }
+    
+    for (row = 0; row < height; row++) {
+        memcpy (destination + (size_t) row * replacement->columns, source + (size_t) (row + first) * grid->columns, (size_t) width * sizeof (*source));
+    }
+    
+    *y -= first;
+    
+    if (*x > replacement->columns) {
+        *x = replacement->columns - 1;
+    }
+
+}
+
+static int terminal_resize (int master, struct terminal_grid *grid) {
+
+    struct terminal_grid replacement = *grid;
+    struct winsize ws;
+    
+    replacement.cells = 0;
+    replacement.saved_cells = 0;
+    replacement.rendered_cells = 0;
+    replacement.mask = 0;
+    replacement.mask_capacity = 0;
+    
+    if (zaslon_create_window (0, 0, 100, 95, 0x000000, 0xAAAAAA, "") ||
+        zaslon_create_window (0, 95, 100, 5, 0xAAAAAA, 0x000000, "/bin/sh") ||
+        terminal_geometry (&replacement) || terminal_initialize_grid (&replacement)) {
+        goto failed;
+    }
+    
+    replacement.style = grid->style;
+    replacement.cursor_visible = grid->cursor_visible;
+    
+    terminal_copy_cells (grid, &replacement, grid->cells, replacement.cells, &grid->style, &replacement.x, &replacement.y);
+    
+    if (grid->saved_cells) {
+    
+        if (!(replacement.saved_cells = malloc ((size_t) replacement.columns * replacement.rows * sizeof (*replacement.saved_cells)))) {
+            goto failed;
+        }
+        
+        terminal_copy_cells (grid, &replacement, grid->saved_cells, replacement.saved_cells, &grid->saved_style, &replacement.saved_x, &replacement.saved_y);
+    
+    }
+    
+    ws.ws_row = (unsigned short) replacement.rows;
+    ws.ws_col = (unsigned short) replacement.columns;
+    ws.ws_xpixel = (unsigned short) replacement.pixel_width;
+    ws.ws_ypixel = (unsigned short) replacement.pixel_height;
+    
+    if (ioctl (master, TIOCSWINSZ, &ws) < 0) {
+        goto failed;
+    }
+    
+    terminal_free_grid (grid);
+    
+    *grid = replacement;
+    return terminal_render (grid, 1);
+    
+failed:
+    
+    terminal_free_grid (&replacement);
+    return 1;
 
 }
 
@@ -732,6 +873,10 @@ static int terminal_loop (int master, int keyboard_fd, struct terminal_grid *gri
     for (;;) {
     
         if (zaslon_dispatch_app_menu ()) {
+            break;
+        }
+        
+        if ((ret = zaslon_poll_resize ()) < 0 || (ret && terminal_resize (master, grid))) {
             break;
         }
         
@@ -783,7 +928,7 @@ static int terminal_loop (int master, int keyboard_fd, struct terminal_grid *gri
                 grid_character (grid, (unsigned char) buffer[i]);
             }
             
-            if (terminal_render (grid)) {
+            if (terminal_render (grid, 0)) {
                 break;
             }
         
@@ -846,11 +991,7 @@ int main (int argc, char **argv) {
     struct terminal_grid grid = { 0 };
     pid_t pid, waited;
     
-    uint32_t cell_height, glyph_width, glyph_height, spacing, cell_width;
-    uint32_t pixel_width, pixel_height, display_type;
-    
     size_t count;
-    ttf_font_t *face;
     
     if (zaslon_initialize ()) {
         return 1;
@@ -858,44 +999,12 @@ int main (int argc, char **argv) {
     
     count = sizeof (app_menu) / sizeof (app_menu[0]);
     
-    if (zaslon_register_app_menu (app_menu, count) || (keyboard_fd = zaslon_open_input ()) < 0) {
+    if (zaslon_poll_resize () < 0 || zaslon_register_app_menu (app_menu, count) || (keyboard_fd = zaslon_open_input ()) < 0) {
         goto finish;
     }
     
-    if (zaslon_create_window (0, 0, 100, 95, 0x000000, 0xAAAAAA, "") || zaslon_create_window (0, 95, 100, 5, 0xAAAAAA, 0x000000, "/bin/sh") || zaslon_get_window_size (0, 0, 100, 95, &pixel_width, &pixel_height, &display_type)) {
-        goto finish;
-    }
-    
-    cell_height = (pixel_height * 5) / 100;
-    
-    if (!cell_height) {
-        goto finish;
-    }
-    
-    rows = pixel_height / cell_height;
-    glyph_height = cell_height / 2;
-    
-    if (!glyph_height) {
-        glyph_height = 1;
-    }
-    
-    spacing = (glyph_height + 6) / 7;
-    glyph_width = (uint32_t) (((uint64_t) glyph_height * 5 + 6) / 7);
-    
-    face = ttf_font_get ("/usr/share/fonts/truetype/CourierPrime.ttf");
-    ttf_font_loaded = 0;
-    
-    if (face && ttf_font_is_monospaced (face) && glyph_height >= 8 && glyph_height <= 64 &&
-        !ttf_font_load (face, glyph_height, glyph_height)) {
-        glyph_width = (uint32_t) (((uint64_t) glyph_height * ttf_font_width + ttf_font_height - 1) / ttf_font_height);
-    }
-    
-    cell_width = glyph_width + spacing;
-    columns = pixel_width / cell_width;
-    
-    if (!columns || rows > (size_t) ((unsigned short) -1) || columns > (size_t) ((unsigned short) -1) ||
-        pixel_width > (uint32_t) ((unsigned short) -1) || pixel_height > (uint32_t) ((unsigned short) -1) ||
-        terminal_initialize_grid (&grid, columns, rows, pixel_width, pixel_height, cell_width, glyph_width, glyph_height) || terminal_render (&grid)) {
+    if (zaslon_create_window (0, 0, 100, 95, 0x000000, 0xAAAAAA, "") || zaslon_create_window (0, 95, 100, 5, 0xAAAAAA, 0x000000, "/bin/sh") ||
+        terminal_geometry (&grid) || terminal_initialize_grid (&grid) || terminal_render (&grid, 1)) {
         goto finish;
     }
     
@@ -910,11 +1019,11 @@ int main (int argc, char **argv) {
     
     }
     
-    ws.ws_row = (unsigned short) rows;
-    ws.ws_col = (unsigned short) columns;
+    ws.ws_row = (unsigned short) grid.rows;
+    ws.ws_col = (unsigned short) grid.columns;
     
-    ws.ws_xpixel = (unsigned short) pixel_width;
-    ws.ws_ypixel = (unsigned short) pixel_height;
+    ws.ws_xpixel = (unsigned short) grid.pixel_width;
+    ws.ws_ypixel = (unsigned short) grid.pixel_height;
     
     if (ioctl (slave, TIOCSWINSZ, &ws) < 0) {
     
@@ -937,8 +1046,8 @@ int main (int argc, char **argv) {
             close (slave);
         }
         
-        snprintf (line_width, sizeof (line_width), "%u", columns);
-        snprintf (line_height, sizeof (line_height), "%u", rows);
+        snprintf (line_width, sizeof (line_width), "%u", grid.columns);
+        snprintf (line_height, sizeof (line_height), "%u", grid.rows);
         
         if (setenv ("COLUMNS", line_width, 1) || setenv ("LINES", line_height, 1)) {
             _exit (1);

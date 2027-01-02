@@ -616,11 +616,54 @@ static int zaslon_flush_requests (void) {
 
 }
 
+static int zaslon_update_display_info (const uintptr_t *info) {
+
+    uint32_t percent;
+    
+    if (!info[1] || !info[2] || info[1] > UINT32_MAX || info[2] > UINT32_MAX) {
+        return -1;
+    }
+    
+    if (zaslon_display_x[100] == info[1] && zaslon_display_y[100] == info[2] && zaslon_display_type == info[3]) {
+        return 0;
+    }
+    
+    for (percent = 0; percent <= 100; percent++) {
+    
+        zaslon_display_x[percent] = (uint32_t) ((uint64_t) info[1] * percent / 100);
+        zaslon_display_y[percent] = (uint32_t) ((uint64_t) info[2] * percent / 100);
+    
+    }
+    
+    zaslon_display_type = (uint32_t) info[3];
+    return 0;
+
+}
+
+int zaslon_poll_resize (void) {
+
+    uintptr_t info[5] = { ZASLON_POLL_RESIZE, 0, 0, 0, 0 };
+    
+    if (zaslon_send_request (info, 5, 0, 0, 5) || zaslon_update_display_info (info)) {
+        return -1;
+    }
+    
+    if (info[4]) {
+    
+        zaslon_pending_size = 0;
+        return 1;
+    
+    }
+    
+    return 0;
+
+}
+
 int zaslon_request_data (uintptr_t *data, size_t count, const void *buffer, size_t size) {
 
     uintptr_t info[4] = { 0 };
     
-    uint32_t percent, x, y, width, height;
+    uint32_t x, y, width, height;
     int ret;
     
     if (!data || !count || size > ZASLON_TEXT_MAX || (size && !buffer)) {
@@ -673,18 +716,9 @@ int zaslon_request_data (uintptr_t *data, size_t count, const void *buffer, size
                 return ret;
             }
             
-            if (!info[1] || !info[2] || (uintptr_t) info[1] > UINT32_MAX || (uintptr_t) info[2] > UINT32_MAX) {
+            if (zaslon_update_display_info (info)) {
                 return -1;
             }
-            
-            for (percent = 0; percent <= 100; percent++) {
-            
-                zaslon_display_x[percent] = (uint32_t) ((uint64_t) info[1] * percent / 100);
-                zaslon_display_y[percent] = (uint32_t) ((uint64_t) info[2] * percent / 100);
-            
-            }
-            
-            zaslon_display_type = (uint32_t) info[3];
         
         }
         

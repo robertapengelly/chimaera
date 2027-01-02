@@ -14,6 +14,8 @@
 #include    <stdint.h>
 #include    <string.h>
 
+extern int vbox_do_modeset (uint32_t *width, uint32_t *height);
+
 struct display_cursor_state {
 
     display_cursor_t shape;
@@ -25,6 +27,7 @@ struct display_cursor_state {
 
 };
 
+static size_t framebuffer_console_count = 0;
 static console_t idle_console = { 0 };
 
 static console_t *g_console = 0;
@@ -238,10 +241,19 @@ struct console *console_create (void) {
             ret = ega_initialize (console, 1, &console_info.ega);
             break;
         
-        case CONSOLE_TYPE_FRAMEBUFFER:
+        case CONSOLE_TYPE_FRAMEBUFFER: {
         
+            uintptr_t flags = console_save_interrupts ();
             ret = framebuffer_initialize (console, 1, &console_info.framebuffer);
+            
+            if (!ret) {
+                framebuffer_console_count++;
+            }
+            
+            console_restore_interrupts (flags);
             break;
+        
+        }
         
         default:
         
@@ -285,6 +297,15 @@ void console_destroy (console_t *console) {
 
     if (console) {
     
+        if (console_info.type == CONSOLE_TYPE_FRAMEBUFFER && console != &idle_console) {
+        
+            uintptr_t flags = console_save_interrupts ();
+            
+            framebuffer_console_count--;
+            console_restore_interrupts (flags);
+        
+        }
+        
         if (console->buffer) {
             kfree (console->buffer);
         }
@@ -388,6 +409,67 @@ void console_switch (console_t *console) {
     }
     
     console_restore_interrupts (flags);
+
+}
+
+int console_set_resolution (uint32_t width, uint32_t height) {
+
+    uintptr_t flags = console_save_interrupts ();
+    uint32_t old_width, old_height;
+    
+    struct display_cursor_state *cursor;
+    int ret;
+    
+    if (console_info.type != CONSOLE_TYPE_FRAMEBUFFER) {
+        ret = -ENODEV;
+    } else if (!g_console || g_console == &idle_console || framebuffer_console_count != 1) {
+        ret = -EBUSY;
+    } else {
+    
+        old_width = console_info.framebuffer.width;
+        old_height = console_info.framebuffer.height;
+        
+        console_hide_cursor (g_console);
+        display_draw_cursor (g_console, 0);
+        
+        ret = framebuffer_set_resolution (g_console, &console_info.framebuffer, width, height);
+        
+        if (!ret) {
+        
+            idle_console.usable_height = g_console->usable_height;
+            idle_console.cursor_x = 0;
+            idle_console.cursor_y = 0;
+            
+            if ((cursor = g_console->display_cursor)) {
+            
+                if (cursor->shape.x >= width) {
+                    cursor->shape.x = width - 1;
+                }
+                
+                if (cursor->shape.y >= height) {
+                    cursor->shape.y = height - 1;
+                }
+            
+            }
+            
+            if ((width != old_width || height != old_height) && g_console->click_regions) {
+            
+                kfree (g_console->click_regions);
+                
+                g_console->click_regions = 0;
+                g_console->click_region_count = 0;
+            
+            }
+        
+        }
+        
+        console_show_cursor (g_console);
+        display_draw_cursor (g_console, 1);
+    
+    }
+    
+    console_restore_interrupts (flags);
+    return ret;
 
 }
 
@@ -2373,6 +2455,8 @@ static int display_ioctl (void *data, unsigned long request, void *arg) {
     uint32_t x, y, colour, pid;
     int active, ret = 0;
     
+    display_resolution_t resolution;
+    
     if (!node || !(console = (console_t *) node->data) || !thread) {
         return -EFAULT;
     }
@@ -2381,9 +2465,79 @@ static int display_ioctl (void *data, unsigned long request, void *arg) {
         return -ENODEV;
     }
     
+    if (request == DISPLAY_GET_RESIZE_REQUEST) {
+    
+        if (!arg) {
+            return -EFAULT;
+        }
+        
+        flags = console_save_interrupts ();
+        
+        if (console != g_console || console->display_owner != node) {
+            ret = -EBUSY;
+        } else if (console_info.type != CONSOLE_TYPE_FRAMEBUFFER) {
+            ret = -ENODEV;
+        } else if (thread->user_mode && !mmu_user_buffer_valid (thread->owner->pd, (uintptr_t) arg, sizeof (resolution), 1)) {
+            ret = -EFAULT;
+        } else if (!(ret = vbox_do_modeset (&resolution.width, &resolution.height))) {
+        
+            if (!resolution.width) {
+                resolution.width = console_get_pixel_width ();
+            }
+            
+            if (!resolution.height) {
+                resolution.height = console_get_pixel_height ();
+            }
+            
+            if (thread->user_mode) {
+                ret = mmu_copy_user (thread->owner->pd, (uintptr_t) arg, &resolution, sizeof (resolution), 1) ? 0 : -EFAULT;
+            } else {
+                memcpy (arg, &resolution, sizeof (resolution));
+            }
+        
+        }
+        
+        console_restore_interrupts (flags);
+        return ret;
+    
+    }
+    
+    if (request == DISPLAY_SET_RESOLUTION) {
+    
+        if (!arg) {
+            return -EFAULT;
+        }
+        
+        if (thread->user_mode) {
+        
+            if (!mmu_copy_user (thread->owner->pd, (uintptr_t) arg, &resolution, sizeof (resolution), 0)) {
+                return -EFAULT;
+            }
+        
+        } else {
+            memcpy (&resolution, arg, sizeof (resolution));
+        }
+        
+        flags = console_save_interrupts ();
+        
+        if (console != g_console || (console->display_owner && console->display_owner != node)) {
+            ret = -EBUSY;
+        } else {
+            ret = console_set_resolution (resolution.width, resolution.height);
+        }
+        
+        console_restore_interrupts (flags);
+        return ret;
+    
+    }
+    
+    flags = console_save_interrupts ();
+    
     info.type = console_get_type ();
     info.width = console_get_pixel_width ();
     info.height = console_get_pixel_height ();
+    
+    console_restore_interrupts (flags);
     
     if (request == DISPLAY_SET_CLICK_REGIONS) {
         return display_set_click_regions (console, node, thread, arg);

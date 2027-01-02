@@ -783,6 +783,21 @@ static int read_key (void) {
         
         }
         
+        if ((ret = zaslon_poll_resize ()) < 0) {
+            return EOF;
+        }
+        
+        if (ret) {
+        
+            ret = draw_menus (-1, 0) || zaslon_show_windows ();
+            menu_active = -1;
+            
+            if (ret) {
+                return EOF;
+            }
+        
+        }
+        
         if (refresh_app_menu ()) {
             return EOF;
         }
@@ -820,7 +835,7 @@ static int read_key (void) {
         timeout.tv_sec = 0;
         timeout.tv_usec = 100000;
         
-        ret = select (nfds, &readfds, 0, 0, running_children.length ? &timeout : 0);
+        ret = select (nfds, &readfds, 0, 0, &timeout);
         
         if (ret < 0 && errno == EINTR) {
             continue;
@@ -1657,6 +1672,13 @@ int main (int argc, char **argv) {
     }
     
     install_keyword_table ();
+    
+    if (zaslon_poll_resize () < 0) {
+    
+        ret = 1;
+        goto finish;
+    
+    }
     
     if (zaslon_create_window (0, 0, 100, 5, 0x1C1B1F, 0x000000, "")) {
     

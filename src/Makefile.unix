@@ -115,6 +115,7 @@ endif
 	cp apps/diff/diff base/usr/bin/diff
 	cp apps/cmp/cmp base/usr/bin/cmp
 	cp apps/grep/grep base/usr/bin/grep
+	cp apps/set-resolution/set-resolution base/usr/bin/set-resolution
 
 #	utils/dosfstools/mcopy -i $@ $(SRCDIR)/base/usr/share/applications/ikaye.desktop base/usr/share/applications/ikaye.desktop
 	cp $(SRCDIR)/base/usr/share/applications/package-manager.desktop base/usr/share/applications/package-manager.desktop

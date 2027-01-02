@@ -13,6 +13,8 @@ void *malloc (size_t __size);
 void *calloc (size_t nmemb, size_t size);
 
 int atexit (void (*func) (void));
+
+int atoi (const char *nptr);
 void free (void *__ptr);
 
 void exit (int status) __attribute__ ((noreturn));

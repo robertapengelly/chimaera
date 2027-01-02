@@ -36,6 +36,8 @@
 #define     ZASLON_COMPLETE_APP_MENU                        24
 #define     ZASLON_GET_APP_MENU_RESULT                      25
 #define     ZASLON_REGISTER_CLICK                           26
+#define     ZASLON_SET_RESOLUTION                           27
+#define     ZASLON_POLL_RESIZE                              28
 
 #define     ZASLON_MENU_NO_RESULT                           1
 
@@ -203,6 +205,9 @@ int zaslon_create_border (uint32_t x, uint32_t y, uint32_t width, uint32_t heigh
 int zaslon_request_data (uintptr_t *data, size_t count, const void *buffer, size_t size);
 int zaslon_draw_bitmap (uint32_t x, uint32_t y, size_t width, size_t height, uint32_t pixel_x, uint32_t pixel_y, uint32_t bitmap_width, uint32_t bitmap_height, uint32_t foreground, uint32_t background, const uint8_t *bitmap, size_t stride);
 int zaslon_draw_text (uint32_t x, uint32_t y, uint32_t width, uint32_t height, uint32_t foreground, uint32_t background, const char *text);
+
+int zaslon_set_resolution (uint32_t width, uint32_t height);
+int zaslon_poll_resize (void);
 int zaslon_present (void);
 
 int zaslon_create_fixed_window (uint32_t x, uint32_t y, uint32_t width, uint32_t height, uint32_t background, uint32_t foreground, const char *text);

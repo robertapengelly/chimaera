@@ -16,6 +16,8 @@
 #define     DISPLAY_SET_INPUT_FOCUS     0x4404
 #define     DISPLAY_SET_CURSOR          0x4405
 #define     DISPLAY_SET_CLICK_REGIONS   0x4406
+#define     DISPLAY_SET_RESOLUTION      0x4407
+#define     DISPLAY_GET_RESIZE_REQUEST  0x4408
 
 #define     DISPLAY_MOUSE_ENTER         (1U << 8)
 #define     DISPLAY_MOUSE_LEAVE         (1U << 9)
@@ -34,6 +36,13 @@ typedef struct {
     uint32_t height;
 
 } display_info_t;
+
+typedef struct {
+
+    uint32_t width;
+    uint32_t height;
+
+} display_resolution_t;
 
 typedef struct {
 

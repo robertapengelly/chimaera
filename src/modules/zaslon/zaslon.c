@@ -86,6 +86,8 @@ struct zaslon_window {
 
 struct zaslon_click {
 
+    uintptr_t data[5];
+    
     struct zaslon_region region;
     uint32_t buttons, size, event;
     
@@ -96,7 +98,8 @@ struct zaslon_click {
 
 struct zaslon_client {
 
-    uint32_t pid, parent_pid;
+    uintptr_t bounds_data[5], child_data[5];
+    uint32_t pid, parent_pid, bounds_parent_pid;
     
     struct zaslon_region bounds, child_bounds;
     uint32_t x[101], y[101];
@@ -107,6 +110,7 @@ struct zaslon_client {
     uint32_t menu_caller;
     size_t menu_index;
     
+    int resize_events, resize_pending;
     int menu_state, menu_result;
     
     struct zaslon_window *windows;
@@ -287,7 +291,7 @@ static uint32_t bitmap_colour_at (const display_info_t *info, const struct zaslo
 
 }
 
-static int draw_bitmap (int fd, const display_info_t *info, uint32_t x, uint32_t y, const struct zaslon_bitmap *bitmap) {
+static int draw_bitmap (int fd, const display_info_t *info, uint32_t x, uint32_t y, uint32_t width, uint32_t height, const struct zaslon_bitmap *bitmap) {
 
     uint32_t row, column, first, colour, next_colour;
     uint32_t left, top, right, bottom;
@@ -296,13 +300,25 @@ static int draw_bitmap (int fd, const display_info_t *info, uint32_t x, uint32_t
     
     size_t index;
     
+    if (bitmap->x >= width || bitmap->y >= height) {
+        return 0;
+    }
+    
+    if (last_column > width - bitmap->x) {
+        last_column = width - bitmap->x;
+    }
+    
+    if (last_row > height - bitmap->y) {
+        last_row = height - bitmap->y;
+    }
+    
     if (clip_active) {
     
         left = x + bitmap->x;
         top = y + bitmap->y;
         
-        right = left + bitmap->width;
-        bottom = top + bitmap->height;
+        right = left + last_column;
+        bottom = top + last_row;
         
         if (left >= clip_region.right || top >= clip_region.bottom || right <= clip_region.left || bottom <= clip_region.top) {
             return 0;
@@ -651,7 +667,7 @@ static int draw_window (int fd, const display_info_t *info, const struct zaslon_
     
     for (bitmap = bitmaps; bitmap; bitmap = bitmap->next) {
     
-        if (draw_bitmap (fd, info, x, y, bitmap)) {
+        if (draw_bitmap (fd, info, x, y, width, height, bitmap)) {
             return 1;
         }
     
@@ -827,32 +843,9 @@ static struct zaslon_client *find_app_menu_client (struct zaslon_client *root) {
 
 }
 
-static int initialize_client_bounds (struct zaslon_client *client, const display_info_t *info, uint32_t pid) {
+static void update_client_geometry (struct zaslon_client *client) {
 
-    struct zaslon_client *parent;
     uint32_t percent, width, height;
-    
-    client->bounds.left = 0;
-    client->bounds.top = 0;
-    client->bounds.right = info->width;
-    client->bounds.bottom = info->height;
-    
-    while (clients && pid) {
-    
-        if (get_parent_pid (pid, &pid)) {
-            return 1;
-        }
-        
-        if ((parent = find_client (pid))) {
-        
-            client->bounds = parent->child_bounds;
-            break;
-        
-        }
-    
-    }
-    
-    client->child_bounds = client->bounds;
     
     width = client->bounds.right - client->bounds.left;
     height = client->bounds.bottom - client->bounds.top;
@@ -863,12 +856,52 @@ static int initialize_client_bounds (struct zaslon_client *client, const display
         client->y[percent] = (uint32_t) ((uint64_t) height * percent / 100);
     
     }
+
+}
+
+static int initialize_client_bounds (struct zaslon_client *client, const display_info_t *info, uint32_t pid) {
+
+    struct zaslon_client *parent;
     
+    client->bounds.left = 0;
+    client->bounds.top = 0;
+    
+    client->bounds.right = info->width;
+    client->bounds.bottom = info->height;
+    
+    client->bounds_parent_pid = 0;
+    
+    memset (client->bounds_data, 0, sizeof (client->bounds_data));
+    memset (client->child_data, 0, sizeof (client->child_data));
+    
+    client->child_data[3] = client->child_data[4] = 100;
+    
+    while (clients && pid) {
+    
+        if (get_parent_pid (pid, &pid)) {
+            return 1;
+        }
+        
+        if ((parent = find_client (pid))) {
+        
+            client->bounds = parent->child_bounds;
+            client->bounds_parent_pid = parent->pid;
+            
+            memcpy (client->bounds_data, parent->child_data, sizeof (client->bounds_data));
+            break;
+        
+        }
+    
+    }
+    
+    client->child_bounds = client->bounds;
+    
+    update_client_geometry (client);
     return 0;
 
 }
 
-static int set_child_bounds (struct zaslon_client *client, const uintptr_t *data) {
+static int resolve_region (const struct zaslon_client *client, const uintptr_t *data, struct zaslon_region *region) {
 
     uint32_t x, y, width, height;
     
@@ -876,11 +909,23 @@ static int set_child_bounds (struct zaslon_client *client, const uintptr_t *data
         return 1;
     }
     
-    client->child_bounds.left = x;
-    client->child_bounds.top = y;
-    client->child_bounds.right = x + width;
-    client->child_bounds.bottom = y + height;
+    region->left = x;
+    region->top = y;
     
+    region->right = x + width;
+    region->bottom = y + height;
+    
+    return 0;
+
+}
+
+static int set_child_bounds (struct zaslon_client *client, const uintptr_t *data) {
+
+    if (resolve_region (client, data, &client->child_bounds)) {
+        return 1;
+    }
+    
+    memcpy (client->child_data, data, sizeof (client->child_data));
     return 0;
 
 }
@@ -980,6 +1025,9 @@ static int initialize_client (int *fd, display_info_t *info, uint32_t pid) {
     
     client->menu_state = MENU_IDLE;
     client->menu_result = 0;
+    
+    client->resize_events = 0;
+    client->resize_pending = 0;
     
     client->windows = 0;
     client->clicks = 0;
@@ -1431,6 +1479,8 @@ static int register_click (int fd, struct zaslon_client *client, const uintptr_t
         
         }
         
+        memcpy (click->data, data, sizeof (click->data));
+        
         click->size = (uint32_t) size;
         click->event = event;
         
@@ -1486,6 +1536,141 @@ static int show_windows (int fd, const display_info_t *info) {
     
     windows_dirty = 0;
     return 0;
+
+}
+
+static int set_resolution (int fd, display_info_t *info, uint32_t width, uint32_t height) {
+
+    struct zaslon_client *client, *layouts = 0, *layout;
+    struct zaslon_window *window;
+    struct zaslon_click *click;
+    struct zaslon_region region;
+    
+    display_resolution_t resolution;
+    size_t count = 0, i, j;
+    
+    uint32_t percent;
+    int ret = 1;
+    
+    if (info->type != CONSOLE_TYPE_FRAMEBUFFER || width < 32 || height < 32 || width > 0xFFFFU || height > 0xFFFFU) {
+        return 1;
+    }
+    
+    if (width == info->width && height == info->height) {
+        return 0;
+    }
+    
+    if (input_grab) {
+        return 1;
+    }
+    
+    for (client = clients; client; client = client->next) {
+        count++;
+    }
+    
+    if (count > SIZE_MAX / sizeof (*layouts) || (count && !(layouts = malloc (count * sizeof (*layouts))))) {
+        return 1;
+    }
+    
+    for (client = clients, i = 0; client; client = client->next, i++) {
+    
+        layout = &layouts[i];
+        *layout = *client;
+        
+        if (client->bounds_parent_pid) {
+        
+            for (j = 0; j < i && layouts[j].pid != client->bounds_parent_pid; j++) { }
+            
+            if (j == i || resolve_region (&layouts[j], client->bounds_data, &layout->bounds)) {
+                goto done;
+            }
+        
+        } else {
+        
+            layout->bounds.left = 0;
+            layout->bounds.top = 0;
+            layout->bounds.right = width;
+            layout->bounds.bottom = height;
+        
+        }
+        
+        update_client_geometry (layout);
+        
+        if (resolve_region (layout, layout->child_data, &layout->child_bounds)) {
+            goto done;
+        }
+        
+        for (window = client->windows; window; window = window->next) {
+        
+            if (draw_window (fd, info, layout, window->data, 0, 0)) {
+                goto done;
+            }
+        
+        }
+        
+        for (click = client->clicks; click; click = click->next) {
+        
+            if (resolve_region (layout, click->data, &region)) {
+                goto done;
+            }
+        
+        }
+    
+    }
+    
+    resolution.width = width;
+    resolution.height = height;
+    
+    if (ioctl (fd, DISPLAY_SET_RESOLUTION, &resolution)) {
+        goto done;
+    }
+    
+    info->width = width;
+    info->height = height;
+    
+    for (percent = 0; percent <= 100; percent++) {
+    
+        screen_x[percent] = (uint32_t) ((uint64_t) width * percent / 100);
+        screen_y[percent] = (uint32_t) ((uint64_t) height * percent / 100);
+    
+    }
+    
+    for (client = clients, i = 0; client; client = client->next, i++) {
+    
+        layout = &layouts[i];
+        
+        client->bounds = layout->bounds;
+        client->child_bounds = layout->child_bounds;
+        
+        memcpy (client->x, layout->x, sizeof (client->x));
+        memcpy (client->y, layout->y, sizeof (client->y));
+        
+        client->resize_pending = client->resize_events;
+        
+        for (click = client->clicks; click; click = click->next) {
+            resolve_region (client, click->data, &click->region);
+        }
+        
+        for (window = client->windows; window; window = window->next) {
+            window->dirty_valid = 0;
+        }
+    
+    }
+    
+    invalid_region.left = invalid_region.top = 0;
+    invalid_region.right = width;
+    invalid_region.bottom = height;
+    
+    invalid_valid = 1;
+    windows_dirty = 1;
+    
+    click_regions_dirty = 1;
+    ret = show_windows (fd, info);
+    
+done:
+    
+    free (layouts);
+    return ret;
 
 }
 
@@ -1898,6 +2083,10 @@ static int apply_batch (int fd, const display_info_t *info, struct zaslon_client
     
     }
     
+    if (client->resize_pending) {
+        return 0;
+    }
+    
     for (offset = 0; offset < size;) {
     
         memcpy (&item, buffer + offset, sizeof (item));
@@ -1972,6 +2161,7 @@ int main (int argc, char **argv) {
     for (;;) {
     
         struct zaslon_client *client;
+        display_resolution_t resolution;
         
         uintptr_t data[7];
         size_t reply_count = 1;
@@ -1998,13 +2188,32 @@ int main (int argc, char **argv) {
         
         client = find_client (message.source);
         
-        if (!client && !initialize_client (&fd, &info, message.source)) {
+        if (!client && message.data_count && data[0] != ZASLON_SET_RESOLUTION && !initialize_client (&fd, &info, message.source)) {
             client = find_client (message.source);
         }
         
         ret = 1;
         
-        if (fd >= 0 && client && message.data_count == 7 && (data[0] == ZASLON_CREATE_WINDOW || data[0] == ZASLON_CREATE_BORDER || data[0] == ZASLON_CREATE_FIXED_WINDOW) && message.size && message.size <= ZASLON_TEXT_MAX && !buffer[message.size - 1]) {
+        if (fd >= 0 && message.data_count == 3 && data[0] == ZASLON_SET_RESOLUTION && !message.size && data[1] <= UINT32_MAX && data[2] <= UINT32_MAX) {
+            ret = set_resolution (fd, &info, (uint32_t) data[1], (uint32_t) data[2]);
+        } else if (fd >= 0 && client && message.data_count == 5 && data[0] == ZASLON_POLL_RESIZE && !message.size) {
+        
+            if (!input_grab && !ioctl (fd, DISPLAY_GET_RESIZE_REQUEST, &resolution)) {
+                set_resolution (fd, &info, resolution.width, resolution.height);
+            }
+            
+            data[1] = client->x[100];
+            data[2] = client->y[100];
+            data[3] = info.type;
+            data[4] = client->resize_pending;
+            
+            client->resize_events = 1;
+            client->resize_pending = 0;
+            
+            ret = 0;
+            reply_count = 5;
+        
+        } else if (fd >= 0 && client && message.data_count == 7 && (data[0] == ZASLON_CREATE_WINDOW || data[0] == ZASLON_CREATE_BORDER || data[0] == ZASLON_CREATE_FIXED_WINDOW) && message.size && message.size <= ZASLON_TEXT_MAX && !buffer[message.size - 1]) {
             ret = create_window (fd, &info, client, data);
         } else if (fd >= 0 && client && message.data_count == 7 && (data[0] == ZASLON_DRAW_BITMAP || data[0] == ZASLON_DRAW_COVERAGE || data[0] == ZASLON_DRAW_IMAGE) && message.size && message.size <= ZASLON_TEXT_MAX) {
             ret = draw_window_bitmap (client, data, buffer, message.size, (uint32_t) data[0]);
